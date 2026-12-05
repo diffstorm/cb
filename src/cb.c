@@ -47,8 +47,33 @@
 */
 
 #include "cb.h"
-#include <string.h>  // For memset
+#include <string.h>  // For memset, memcpy
 #include <time.h>    // For timespec_get in timeout functions
+
+/* ======================== PERFORMANCE MODE IMPLEMENTATION ======================== */
+/* 
+ * Performance mode configuration:
+ *   Mode 0 (Balanced): Full memory barriers for multi-core safety
+ *   Mode 1 (High Perf): Reduced barriers for single-core
+ *   Mode 2 (Max Perf): Minimal barriers, power-of-2 required
+ */
+
+#if CB_PERFORMANCE_MODE == 0  // Balanced (default)
+    #define CB_PERF_MEMORY_BARRIER() CB_MEMORY_BARRIER()
+    #define CB_PERF_ATOMIC_LOAD(ptr) CB_ATOMIC_LOAD(ptr)
+    #define CB_PERF_ATOMIC_STORE(ptr, val) CB_ATOMIC_STORE(ptr, val)
+    #define CB_PERF_MODULO(cb, val) ((val) % (cb)->size)
+#elif CB_PERFORMANCE_MODE == 1  // High Performance
+    #define CB_PERF_MEMORY_BARRIER() CB_MEMORY_BARRIER()
+    #define CB_PERF_ATOMIC_LOAD(ptr) CB_ATOMIC_LOAD(ptr)
+    #define CB_PERF_ATOMIC_STORE(ptr, val) CB_ATOMIC_STORE(ptr, val)
+    #define CB_PERF_MODULO(cb, val) CB_MODULO(cb, val)
+#else  // Mode 2: Maximum Performance
+    #define CB_PERF_MEMORY_BARRIER() ((void)0)
+    #define CB_PERF_ATOMIC_LOAD(ptr) (*(ptr))
+    #define CB_PERF_ATOMIC_STORE(ptr, val) (*(ptr) = (val))
+    #define CB_PERF_MODULO(cb, val) CB_MODULO(cb, val)
+#endif
 
 /* Internal helper macros for error handling */
 #define CB_SET_ERROR(cb_ptr, err_code, err_func, err_param, err_line) \
@@ -69,20 +94,20 @@
 
 /* Atomic operations wrappers for C11 atomics */
 #if CB_HAS_C11_ATOMICS
-    #define CB_ATOMIC_LOAD_IN(cb_ptr)  atomic_load_explicit(&(cb_ptr)->in, memory_order_relaxed)
-    #define CB_ATOMIC_LOAD_OUT(cb_ptr) atomic_load_explicit(&(cb_ptr)->out, memory_order_acquire)
-    #define CB_ATOMIC_LOAD_OW(cb_ptr)  atomic_load_explicit(&(cb_ptr)->overwrite, memory_order_relaxed)
+    #define CB_ATOMIC_LOAD_IN(cb_ptr)  CB_PERF_ATOMIC_LOAD(&(cb_ptr)->in)
+    #define CB_ATOMIC_LOAD_OUT(cb_ptr) CB_PERF_ATOMIC_LOAD(&(cb_ptr)->out)
+    #define CB_ATOMIC_LOAD_OW(cb_ptr)  CB_PERF_ATOMIC_LOAD(&(cb_ptr)->overwrite)
     
-    #define CB_ATOMIC_STORE_IN(cb_ptr, val)  atomic_store_explicit(&(cb_ptr)->in, (val), memory_order_release)
-    #define CB_ATOMIC_STORE_OUT(cb_ptr, val) atomic_store_explicit(&(cb_ptr)->out, (val), memory_order_release)
-    #define CB_ATOMIC_STORE_OW(cb_ptr, val)  atomic_store_explicit(&(cb_ptr)->overwrite, (val), memory_order_release)
+    #define CB_ATOMIC_STORE_IN(cb_ptr, val)  CB_PERF_ATOMIC_STORE(&(cb_ptr)->in, (val))
+    #define CB_ATOMIC_STORE_OUT(cb_ptr, val) CB_PERF_ATOMIC_STORE(&(cb_ptr)->out, (val))
+    #define CB_ATOMIC_STORE_OW(cb_ptr, val)  CB_PERF_ATOMIC_STORE(&(cb_ptr)->overwrite, (val))
 #else
-    #define CB_ATOMIC_LOAD_IN(cb_ptr)  CB_ATOMIC_LOAD(&(cb_ptr)->in)
-    #define CB_ATOMIC_LOAD_OUT(cb_ptr) CB_ATOMIC_LOAD(&(cb_ptr)->out)
+    #define CB_ATOMIC_LOAD_IN(cb_ptr)  CB_PERF_ATOMIC_LOAD(&(cb_ptr)->in)
+    #define CB_ATOMIC_LOAD_OUT(cb_ptr) CB_PERF_ATOMIC_LOAD(&(cb_ptr)->out)
     #define CB_ATOMIC_LOAD_OW(cb_ptr)  (*(volatile uint8_t*)&(cb_ptr)->overwrite)
     
-    #define CB_ATOMIC_STORE_IN(cb_ptr, val)  CB_ATOMIC_STORE(&(cb_ptr)->in, (val))
-    #define CB_ATOMIC_STORE_OUT(cb_ptr, val) CB_ATOMIC_STORE(&(cb_ptr)->out, (val))
+    #define CB_ATOMIC_STORE_IN(cb_ptr, val)  CB_PERF_ATOMIC_STORE(&(cb_ptr)->in, (val))
+    #define CB_ATOMIC_STORE_OUT(cb_ptr, val) CB_PERF_ATOMIC_STORE(&(cb_ptr)->out, (val))
     #define CB_ATOMIC_STORE_OW(cb_ptr, val)  ((void)(*(volatile uint8_t*)&(cb_ptr)->overwrite = (uint8_t)(val)))
 #endif
 
@@ -186,6 +211,9 @@ cb_result_t cb_init_ex(cb *const cb_ptr, CbItem bufferStorage[], CbIndex bufferL
     /* Register for statistics */
     cb_find_or_register_buffer(cb_ptr);
     
+    /* Mode 2 requires power-of-2 buffer size - validate at runtime */
+    CB_MODE_2_POWER_OF_2_CHECK(bufferLength);
+    
     if (bufferLength == 0) {
         /* Initialize all fields even for zero-size buffer */
         cb_ptr->buf = bufferStorage;
@@ -240,8 +268,8 @@ void cb_reset(cb *const cb_ptr) {
 CbIndex cb_freeSpace(cb *const cb_ptr) {
     if (!cb_ptr || cb_ptr->size == 0) return 0;
     
-    CbIndex in = CB_ATOMIC_LOAD(&cb_ptr->in);
-    CbIndex out = CB_ATOMIC_LOAD(&cb_ptr->out);
+    CbIndex in = CB_ATOMIC_LOAD_IN(cb_ptr);
+    CbIndex out = CB_ATOMIC_LOAD_OUT(cb_ptr);
     
     if (in >= out) {
         return (cb_ptr->size - 1) - (in - out);
@@ -278,8 +306,8 @@ cb_result_t cb_freeSpace_ex(cb *const cb_ptr, CbIndex *freeSpace) {
 CbIndex cb_dataSize(cb *const cb_ptr) {
     if (!cb_ptr || cb_ptr->size == 0) return 0;
     
-    CbIndex in = CB_ATOMIC_LOAD(&cb_ptr->in);
-    CbIndex out = CB_ATOMIC_LOAD(&cb_ptr->out);
+    CbIndex in = CB_ATOMIC_LOAD_IN(cb_ptr);
+    CbIndex out = CB_ATOMIC_LOAD_OUT(cb_ptr);
     
     if (in >= out) {
         return in - out;
@@ -381,15 +409,15 @@ cb_result_t cb_insert_ex(cb *const cb_ptr, CbItem const item) {
         return CB_ERROR_INVALID_SIZE;
     }
     
-    CbIndex current_in = CB_ATOMIC_LOAD(&cb_ptr->in);
-    CbIndex next_in = (current_in + 1) % cb_ptr->size;
-    CbIndex current_out = CB_ATOMIC_LOAD(&cb_ptr->out);
+    CbIndex current_in = CB_ATOMIC_LOAD_IN(cb_ptr);
+    CbIndex next_in = CB_PERF_MODULO(cb_ptr, current_in + 1);
+    CbIndex current_out = CB_ATOMIC_LOAD_OUT(cb_ptr);
     
     if (next_in == current_out) {
         if (CB_ATOMIC_LOAD_OW(cb_ptr)) {
             // Advance out pointer (overwrite oldest item)
-            CB_ATOMIC_STORE(&cb_ptr->out, (current_out + 1) % cb_ptr->size);
-            CB_MEMORY_BARRIER();
+            CB_ATOMIC_STORE_OUT(cb_ptr, CB_PERF_MODULO(cb_ptr, current_out + 1));
+            CB_PERF_MEMORY_BARRIER();
         } else {
             #if defined(CB_ENABLE_STATISTICS) && CB_ENABLE_STATISTICS
             CbIndex data_size = cb_dataSize(cb_ptr);
@@ -400,8 +428,8 @@ cb_result_t cb_insert_ex(cb *const cb_ptr, CbItem const item) {
     }
     
     cb_ptr->buf[current_in] = item;
-    CB_MEMORY_BARRIER();
-    CB_ATOMIC_STORE(&cb_ptr->in, next_in);
+    CB_PERF_MEMORY_BARRIER();
+    CB_ATOMIC_STORE_IN(cb_ptr, next_in);
     
     #if defined(CB_ENABLE_STATISTICS) && CB_ENABLE_STATISTICS
     CbIndex data_size = cb_dataSize(cb_ptr);
@@ -438,10 +466,10 @@ cb_result_t cb_remove_ex(cb *const cb_ptr, CbItem *itemOut) {
         return CB_ERROR_BUFFER_EMPTY;
     }
     
-    CB_MEMORY_BARRIER();
+    CB_PERF_MEMORY_BARRIER();
     *itemOut = cb_ptr->buf[current_out];
-    CB_ATOMIC_STORE_OUT(cb_ptr, (current_out + 1) % cb_ptr->size);
-    CB_MEMORY_BARRIER();
+    CB_ATOMIC_STORE_OUT(cb_ptr, CB_PERF_MODULO(cb_ptr, current_out + 1));
+    CB_PERF_MEMORY_BARRIER();
     
     #if defined(CB_ENABLE_STATISTICS) && CB_ENABLE_STATISTICS
     CbIndex data_size = cb_dataSize(cb_ptr);
@@ -471,7 +499,7 @@ cb_result_t cb_peek_ex(const cb *cb_ptr, CbIndex offset, CbItem *itemOut) {
     CbIndex current_out = CB_ATOMIC_LOAD_OUT(cb_ptr);
     CbIndex current_in = CB_ATOMIC_LOAD_IN(cb_ptr);
     
-    CB_MEMORY_BARRIER();
+    CB_PERF_MEMORY_BARRIER();
     
     CbIndex available = (current_in >= current_out) ? 
         (current_in - current_out) : 
@@ -481,7 +509,7 @@ cb_result_t cb_peek_ex(const cb *cb_ptr, CbIndex offset, CbItem *itemOut) {
         return CB_ERROR_INVALID_OFFSET;
     }
     
-    CbIndex pos = (current_out + offset) % cb_ptr->size;
+    CbIndex pos = CB_PERF_MODULO(cb_ptr, current_out + offset);
     *itemOut = cb_ptr->buf[pos];
     return CB_SUCCESS;
 }
@@ -491,6 +519,11 @@ CbIndex cb_insert_bulk(cb *cb_ptr, const CbItem *items, CbIndex count) {
     cb_insert_bulk_ex(cb_ptr, items, count, &inserted);
     return inserted;
 }
+
+/* Use memcpy for block operations larger than this threshold */
+#ifndef CB_MEMCPY_THRESHOLD
+    #define CB_MEMCPY_THRESHOLD 8
+#endif
 
 cb_result_t cb_insert_bulk_ex(cb *cb_ptr, const CbItem *items, CbIndex count, CbIndex *inserted) {
     if (!cb_ptr) {
@@ -515,6 +548,46 @@ cb_result_t cb_insert_bulk_ex(cb *cb_ptr, const CbItem *items, CbIndex count, Cb
         return CB_ERROR_INVALID_COUNT;
     }
     
+    /* For large blocks, use memcpy for better performance (except in mode 2 which has no barriers) */
+#if CB_PERFORMANCE_MODE < 2
+    if (count >= CB_MEMCPY_THRESHOLD && count <= cb_ptr->size) {
+        CbIndex current_in = CB_ATOMIC_LOAD_IN(cb_ptr);
+        CbIndex current_out = CB_ATOMIC_LOAD_OUT(cb_ptr);
+        CbIndex free_space;
+        
+        if (current_in >= current_out) {
+            free_space = (cb_ptr->size - 1) - (current_in - current_out);
+        } else {
+            free_space = current_out - current_in - 1;
+        }
+        
+        if (free_space >= count) {
+            /* Fast path: enough space, copy data */
+            CbIndex write_end = current_in + count;
+            
+            if (write_end <= cb_ptr->size) {
+                /* Single contiguous copy */
+                memcpy(&cb_ptr->buf[current_in], items, count * sizeof(CbItem));
+            } else {
+                /* Wrap-around copy */
+                CbIndex first_chunk = cb_ptr->size - current_in;
+                memcpy(&cb_ptr->buf[current_in], items, first_chunk * sizeof(CbItem));
+                memcpy(&cb_ptr->buf[0], &items[first_chunk], (count - first_chunk) * sizeof(CbItem));
+            }
+            
+            /* Update index atomically */
+            CB_PERF_MEMORY_BARRIER();
+            CB_ATOMIC_STORE_IN(cb_ptr, CB_PERF_MODULO(cb_ptr, current_in + count));
+            
+            *inserted = count;
+            return CB_SUCCESS;
+        }
+        
+        /* Not enough space, fall through to element-by-element */
+        /* Overwrite check happens in element-by-element loop */
+    }
+#endif
+    
     *inserted = 0;
     bool overwrite_enabled = CB_ATOMIC_LOAD_OW(cb_ptr);
     cb_result_t last_error = CB_SUCCESS;
@@ -524,6 +597,7 @@ cb_result_t cb_insert_bulk_ex(cb *cb_ptr, const CbItem *items, CbIndex count, Cb
         
         if (result == CB_SUCCESS) {
             (*inserted)++;
+            CB_PERF_MEMORY_BARRIER();
         } else if (result == CB_ERROR_BUFFER_FULL && !overwrite_enabled) {
             last_error = CB_ERROR_BUFFER_FULL;
             break;
@@ -565,6 +639,45 @@ cb_result_t cb_remove_bulk_ex(cb *cb_ptr, CbItem *items, CbIndex count, CbIndex 
         return CB_ERROR_INVALID_COUNT;
     }
     
+    /* For large blocks, use memcpy for better performance (except in mode 2 which has no barriers) */
+#if CB_PERFORMANCE_MODE < 2
+    if (count >= CB_MEMCPY_THRESHOLD) {
+        CbIndex current_out = CB_ATOMIC_LOAD_OUT(cb_ptr);
+        CbIndex current_in = CB_ATOMIC_LOAD_IN(cb_ptr);
+        CbIndex data_size;
+        
+        if (current_in >= current_out) {
+            data_size = current_in - current_out;
+        } else {
+            data_size = cb_ptr->size - current_out + current_in;
+        }
+        
+        if (data_size >= count) {
+            /* Fast path: enough data, copy items */
+            CbIndex read_end = current_out + count;
+            
+            if (read_end <= cb_ptr->size) {
+                /* Single contiguous copy */
+                memcpy(items, &cb_ptr->buf[current_out], count * sizeof(CbItem));
+            } else {
+                /* Wrap-around copy */
+                CbIndex first_chunk = cb_ptr->size - current_out;
+                memcpy(items, &cb_ptr->buf[current_out], first_chunk * sizeof(CbItem));
+                memcpy(&items[first_chunk], &cb_ptr->buf[0], (count - first_chunk) * sizeof(CbItem));
+            }
+            
+            /* Update index atomically */
+            CB_PERF_MEMORY_BARRIER();
+            CB_ATOMIC_STORE_OUT(cb_ptr, CB_PERF_MODULO(cb_ptr, current_out + count));
+            
+            *removed = count;
+            return CB_SUCCESS;
+        }
+        
+        /* Not enough data, fall through to element-by-element */
+    }
+#endif
+    
     *removed = 0;
     cb_result_t last_error = CB_SUCCESS;
     
@@ -573,6 +686,7 @@ cb_result_t cb_remove_bulk_ex(cb *cb_ptr, CbItem *items, CbIndex count, CbIndex 
         
         if (result == CB_SUCCESS) {
             (*removed)++;
+            CB_PERF_MEMORY_BARRIER();
         } else if (result == CB_ERROR_BUFFER_EMPTY) {
             last_error = CB_ERROR_BUFFER_EMPTY;
             break;
@@ -594,8 +708,8 @@ cb_result_t cb_set_overwrite_ex(cb *cb_ptr, bool enable) {
         return CB_ERROR_NULL_POINTER;
     }
     
+    CB_PERF_MEMORY_BARRIER();
     CB_ATOMIC_STORE_OW(cb_ptr, enable ? 1 : 0);
-    CB_MEMORY_BARRIER();
     return CB_SUCCESS;
 }
 

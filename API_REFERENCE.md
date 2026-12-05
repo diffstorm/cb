@@ -769,6 +769,53 @@ The following operations are thread-safe:
 
 ## Performance Considerations
 
+### Performance Modes
+
+The library provides configurable performance modes that trade safety for speed:
+
+| Mode | Description | Use Case | Safety |
+|------|-------------|----------|--------|
+| 0 (default) | Full memory barriers for multi-core safety | Multi-core, RTOS, multi-threaded | Full |
+| 1 | Reduced barriers for single-core systems | Single-core, no preemption | High |
+| 2 | Minimal barriers, power-of-2 required | Single-thread, power-of-2 buffer | Limited |
+
+**Usage:**
+```c
+// Select performance mode before including cb.h
+#define CB_PERFORMANCE_MODE 0  // Balanced (default)
+#define CB_PERFORMANCE_MODE 1  // High Performance
+#define CB_PERFORMANCE_MODE 2  // Maximum Performance
+
+#include "cb.h"
+```
+
+**Mode 2 Requirements:**
+- Buffer size must be a power of 2 (enforced at runtime)
+- Only single-thread access allowed (no interrupts, no multiple threads)
+- No memory barriers - incorrect usage can cause data corruption
+
+### Configuration Options
+
+#### Power-of-2 Buffer Size
+
+Enabling power-of-2 size optimization uses bitmask instead of modulo:
+
+```c
+#define CB_SIZE_POWER_OF_2  // Use bitwise AND for power-of-2 sizes
+#include "cb.h"
+```
+
+When enabled, buffer size must be a power of 2 (e.g., 64, 128, 256).
+
+#### Bulk Operation Threshold
+
+Adjust the threshold for memcpy optimization:
+
+```c
+#define CB_MEMCPY_THRESHOLD 16  // Default is 8
+#include "cb.h"
+```
+
 ### Optimization Tips
 
 1. **Disable Memory Barriers** when not needed (single-core systems)

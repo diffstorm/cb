@@ -6,7 +6,7 @@
 [![Code Coverage](https://codecov.io/gh/diffstorm/cb/branch/main/graph/badge.svg)](https://codecov.io/gh/diffstorm/cb)
 ![GitHub Stars](https://img.shields.io/github/stars/diffstorm/cb?style=social)
 ![Platforms](https://img.shields.io/badge/platforms-Linux%20|%20Windows%20|%20macOS%20|%20Embedded-lightgrey)
-![Version](https://img.shields.io/badge/version-1.3-blue)
+![Version](https://img.shields.io/badge/version-1.4-blue)
 
 A lock-free circular buffer for embedded systems, real-time applications, and multi-threaded environments. This library provides a thread-safe ring buffer with ISR-safe operations and comprehensive error handling.
 
@@ -28,7 +28,7 @@ A lock-free circular buffer for embedded systems, real-time applications, and mu
 - **Cross-platform**: Runs on Linux, Windows, macOS, and embedded systems
 - **Zero dynamic memory**: Uses only static buffer allocation
 - **ISR-safe**: Safe for interrupt service routines
-- **Memory barriers**: Ensures correct memory ordering between threads
+- **Configurable performance modes**: Balance safety vs speed (default 0=balanced, 1=high-perf, 2=max-perf)
 - **Thoroughly tested**: 37 tests with 100% pass rate
 - **Bulk operations**: Efficiently transfer multiple items at once
 - **Overwrite mode**: Optional automatic overwrite of oldest data
@@ -236,7 +236,23 @@ For platform-specific considerations, see the [Memory Barriers](API_REFERENCE.md
 
 *Measured on 128-byte buffer, 3.2GHz x86, 72MHz ARM Cortex-M4, 100MHz RISC-V*
 
-For performance optimization tips, see the [Performance Considerations](API_REFERENCE.md#performance-considerations) section in the API Reference.
+### Performance Modes
+
+The library provides configurable performance modes:
+
+| Mode | Barriers | Use Case | Safety |
+|------|----------|----------|--------|
+| 0 (default) | Full | Multi-core, RTOS | Full |
+| 1 | Reduced | Single-core | High |
+| 2 | None | Single-thread, power-of-2 | Limited |
+
+**Usage:**
+```c
+#define CB_PERFORMANCE_MODE 1  // Select before including cb.h
+#include "cb.h"
+```
+
+For details, see the [Performance Considerations](API_REFERENCE.md#performance-considerations) section in the API Reference.
 
 ## :snowman: Author
 

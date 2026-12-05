@@ -12,6 +12,11 @@
      - Configurable item type via CB_ITEM_TYPE define.
      - Optional C11 atomics support when available.
 
+     Performance Modes:
+       - Mode 0 (Balanced): Full memory barriers for multi-core safety (default)
+       - Mode 1 (High Perf): Reduced barriers for single-core systems
+       - Mode 2 (Max Perf): Minimal barriers, requires CB_SIZE_POWER_OF_2
+
      Custom types:
        - `CbItem`         : item type (default: uint8_t, configurable via CB_ITEM_TYPE)
        - `CbIndex`        : platform-sized index type
@@ -40,7 +45,7 @@
          use appropriate memory ordering intrinsics _ReadWriteBarrier(), __memory_changed() etc.
 
     @date 2025-07-16
-    @version 1.2
+    @version 1.4
     @author Eray Ozturk | erayozturk1@gmail.com
     @url github.com/diffstorm
     @license MIT License
@@ -61,6 +66,24 @@
     #define CB_HAS_C11_ATOMICS 0
 #endif
 
+/* ======================== PERFORMANCE MODE CONFIGURATION ======================== */
+/* 
+ * Performance modes (can be overridden before including cb.h):
+ *   0 = Balanced (default) - Full safety with memory barriers
+ *   1 = High Performance - Reduced barriers (single-core safe)
+ *   2 = Maximum Performance - Minimal barriers (single-thread only)
+ */
+#ifndef CB_PERFORMANCE_MODE
+    #define CB_PERFORMANCE_MODE 0
+#endif
+
+/* Performance mode 2 requires power-of-2 size */
+#if CB_PERFORMANCE_MODE >= 2
+    #ifndef CB_SIZE_POWER_OF_2
+        #define CB_SIZE_POWER_OF_2
+    #endif
+#endif
+
 #include "cb_wordsize_detect.h"
 #include "cb_atomicindex_detect.h"
 #include "cb_memorybarrier_detect.h"
@@ -73,6 +96,18 @@ extern "C" {
 /* Configurable item type */
 #ifndef CB_ITEM_TYPE
     #define CB_ITEM_TYPE uint8_t
+#endif
+
+/* Power-of-2 size optimization - use bitmask instead of modulo */
+#ifdef CB_SIZE_POWER_OF_2
+    #define CB_MODULO(cb, val) ((val) & ((cb)->size - 1))
+#else
+    #define CB_MODULO(cb, val) ((val) % (cb)->size)
+#endif
+
+/* Use memcpy for block operations larger than this threshold */
+#ifndef CB_MEMCPY_THRESHOLD
+    #define CB_MEMCPY_THRESHOLD 8
 #endif
 
 typedef CB_WORD_INDEX_TYPE     CbIndex;
@@ -100,13 +135,13 @@ typedef enum {
     CB_ERROR_INVALID_PARAMETER      // Invalid parameter value
 } cb_result_t;
 
-/* Error context information */
+/* Error context information - packed to eliminate padding */
 typedef struct {
     cb_result_t code;               // Error code
     const char* function;           // Function where error occurred
     const char* parameter;          // Parameter that caused the error (if applicable)
     int line;                       // Line number where error occurred
-} cb_error_info_t;
+} __attribute__((packed, aligned(1))) cb_error_info_t;
 
 /* Ensure atomic index size does not exceed index size */
 #if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L)
@@ -121,7 +156,22 @@ typedef struct {
         (sizeof(CbAtomicIndex) <= sizeof(CbIndex)) ? 1 : -1];
 #endif
 
-/* Buffer structure */
+/* Power-of-2 buffer size validation - mode 2 requires it */
+#if CB_PERFORMANCE_MODE >= 2
+    #ifndef CB_SIZE_POWER_OF_2
+        #define CB_SIZE_POWER_OF_2
+    #endif
+    #define CB_MODE_2_POWER_OF_2_CHECK(size) do { \
+        if ((size) != 0 && ((size) & ((size) - 1)) != 0) { \
+            return CB_ERROR_INVALID_SIZE; \
+        } \
+    } while(0)
+#else
+    #define CB_MODE_2_POWER_OF_2_CHECK(size) ((void)0)
+#endif
+
+/* Buffer structure - packed to eliminate padding between members */
+/* This fixes the pxq bug where padding bytes could corrupt overwrite mode */
 typedef struct
 {
     CbItem *buf;
@@ -137,9 +187,9 @@ typedef struct
     volatile uint8_t overwrite;  // Overwrite mode flag (1-byte for correct atomic access)
 #endif
 
-    /* Last error information */
+    /* Last error information - packed struct already */
     cb_error_info_t last_error;
-} cb;
+} __attribute__((packed, aligned(1))) cb;
 
 /* Initialization */
 void cb_init(cb *const cb_ptr, CbItem bufferStorage[], CbIndex bufferLength);
