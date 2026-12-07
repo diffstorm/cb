@@ -3,7 +3,7 @@
     @brief       Memory pool / buffer arena implementation for the circular buffer library
     
     @date 2025-11-08
-    @version 1.3
+    @version 1.4
     @author Eray Ozturk | erayozturk1@gmail.com
     @url github.com/diffstorm/cb
     @license MIT License

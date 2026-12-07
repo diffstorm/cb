@@ -759,12 +759,21 @@ const char* cb_error_string(cb_result_t error) {
     }
 }
 
-/* Sleep for a short duration in milliseconds */
+/* Sleep for a short duration in milliseconds - platform-specific implementation */
 static void cb_sleep_ms(unsigned long ms) {
+#if defined(_WIN32) || defined(_WIN64)
+    /* Windows: use Sleep() */
+    Sleep((DWORD)ms);
+#elif defined(__APPLE__) || defined(__unix__)
+    /* POSIX systems: use nanosleep */
     struct timespec ts;
     ts.tv_sec = ms / 1000;
     ts.tv_nsec = (ms % 1000) * 1000000;
     nanosleep(&ts, NULL);
+#else
+    /* Fallback: no-op for unknown platforms */
+    (void)ms;
+#endif
 }
 
 bool cb_insert_timeout(cb *const cb_ptr, CbItem const item, uint32_t timeout_ms) {
