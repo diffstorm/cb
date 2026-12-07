@@ -1,11 +1,11 @@
-/**
+/*
     @file        cb.hpp
     @brief       C++ template wrapper for the circular buffer library
     @details     Provides type-safe C++ interface with templates while maintaining
                  the underlying C implementation for compatibility
     
     @date 2025-11-08
-    @version 1.3
+    @version 1.4
     @author Eray Ozturk | erayozturk1@gmail.com
     @url github.com/diffstorm/cb
     @license MIT License
@@ -131,9 +131,12 @@ public:
      * @brief Insert an item into the buffer (move)
      * @param item Item to insert
      * @return true if successful, false if buffer is full
+     * 
+     * @note This performs a copy since the underlying C library uses const references.
+     *       Use push(const T&) directly for the same behavior.
      */
     bool push(value_type&& item) noexcept {
-        return cb_insert(&cb_, std::move(item));
+        return cb_insert(&cb_, item);
     }
     
     /**
@@ -229,37 +232,6 @@ using CArrayBuffer = CircularBuffer<T, N>;
  */
 template<typename T>
 using Buffer = CircularBuffer<T, 256>;  // Default size of 256
-
-/**
- * @brief Custom allocator for memory pool support
- * @tparam T Item type
- * @tparam PoolSize Total items in pool
- */
-template<typename T, std::size_t PoolSize>
-class PoolAllocator {
-public:
-    using value_type = T;
-    using size_type = std::size_t;
-    
-    static constexpr size_type pool_size = PoolSize;
-    
-    PoolAllocator() : buffer_(), storage_(), used_(0) {
-        // Initialize the default buffer
-        cb_init(&buffer_, storage_.data(), PoolSize);
-    }
-    
-    // Note: This is a simplified pool allocator for demonstration
-    // A full implementation would support multiple buffers sharing pool memory
-    
-    cb* get_buffer() noexcept {
-        return &buffer_;
-    }
-    
-private:
-    cb buffer_;
-    std::array<T, PoolSize> storage_;
-    size_type used_;
-};
 
 } // namespace cb
 

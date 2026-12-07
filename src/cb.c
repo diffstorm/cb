@@ -1,4 +1,4 @@
-/**
+/*
     @file        cb.h / cb.c
     @brief       Lock-free circular buffer (ring buffer) library
     @details

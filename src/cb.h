@@ -82,6 +82,11 @@
     #ifndef CB_SIZE_POWER_OF_2
         #define CB_SIZE_POWER_OF_2
     #endif
+    #if defined(__GNUC__) || defined(__clang__)
+        #warning "Performance mode 2: Single-thread only. Memory barriers disabled."
+    #elif defined(_MSC_VER)
+        #pragma message("Performance mode 2: Single-thread only. Memory barriers disabled.")
+    #endif
 #endif
 
 #include "cb_wordsize_detect.h"
@@ -136,12 +141,30 @@ typedef enum {
 } cb_result_t;
 
 /* Error context information - packed to eliminate padding */
-typedef struct {
-    cb_result_t code;               // Error code
-    const char* function;           // Function where error occurred
-    const char* parameter;          // Parameter that caused the error (if applicable)
-    int line;                       // Line number where error occurred
-} __attribute__((packed, aligned(1))) cb_error_info_t;
+#ifdef __GNUC__
+    typedef struct __attribute__((packed, aligned(1))) {
+        cb_result_t code;               // Error code
+        const char* function;           // Function where error occurred
+        const char* parameter;          // Parameter that caused the error (if applicable)
+        int line;                       // Line number where error occurred
+    } cb_error_info_t;
+#elif defined(_MSC_VER)
+    #pragma pack(push, 1)
+    typedef struct {
+        cb_result_t code;               // Error code
+        const char* function;           // Function where error occurred
+        const char* parameter;          // Parameter that caused the error (if applicable)
+        int line;                       // Line number where error occurred
+    } cb_error_info_t;
+    #pragma pack(pop)
+#else
+    typedef struct {
+        cb_result_t code;               // Error code
+        const char* function;           // Function where error occurred
+        const char* parameter;          // Parameter that caused the error (if applicable)
+        int line;                       // Line number where error occurred
+    } cb_error_info_t;
+#endif
 
 /* Ensure atomic index size does not exceed index size */
 #if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L)
@@ -172,7 +195,14 @@ typedef struct {
 
 /* Buffer structure - packed to eliminate padding between members */
 /* This fixes the pxq bug where padding bytes could corrupt overwrite mode */
-typedef struct
+#ifdef __GNUC__
+    typedef struct __attribute__((packed, aligned(1)))
+#elif defined(_MSC_VER)
+    #pragma pack(push, 1)
+    typedef struct
+#else
+    typedef struct
+#endif
 {
     CbItem *buf;
     CbIndex size;
@@ -189,7 +219,11 @@ typedef struct
 
     /* Last error information - packed struct already */
     cb_error_info_t last_error;
-} __attribute__((packed, aligned(1))) cb;
+} cb;
+
+#ifdef _MSC_VER
+    #pragma pack(pop)
+#endif
 
 /* Initialization */
 void cb_init(cb *const cb_ptr, CbItem bufferStorage[], CbIndex bufferLength);

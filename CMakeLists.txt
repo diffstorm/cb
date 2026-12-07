@@ -36,6 +36,7 @@ add_library(cb
     src/cb_atomicindex_detect.h
     src/cb_memorybarrier_detect.h
     src/cb_atomic_access.h
+    src/cb_pool.c
 )
 
 target_include_directories(cb
