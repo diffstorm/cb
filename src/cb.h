@@ -140,31 +140,13 @@ typedef enum {
     CB_ERROR_INVALID_PARAMETER      // Invalid parameter value
 } cb_result_t;
 
-/* Error context information - packed to eliminate padding */
-#ifdef __GNUC__
-    typedef struct __attribute__((packed, aligned(1))) {
-        cb_result_t code;               // Error code
-        const char* function;           // Function where error occurred
-        const char* parameter;          // Parameter that caused the error (if applicable)
-        int line;                       // Line number where error occurred
-    } cb_error_info_t;
-#elif defined(_MSC_VER)
-    #pragma pack(push, 1)
-    typedef struct {
-        cb_result_t code;               // Error code
-        const char* function;           // Function where error occurred
-        const char* parameter;          // Parameter that caused the error (if applicable)
-        int line;                       // Line number where error occurred
-    } cb_error_info_t;
-    #pragma pack(pop)
-#else
-    typedef struct {
-        cb_result_t code;               // Error code
-        const char* function;           // Function where error occurred
-        const char* parameter;          // Parameter that caused the error (if applicable)
-        int line;                       // Line number where error occurred
-    } cb_error_info_t;
-#endif
+/* Error context information */
+typedef struct {
+    cb_result_t code;               // Error code
+    const char* function;           // Function where error occurred
+    const char* parameter;          // Parameter that caused the error (if applicable)
+    int line;                       // Line number where error occurred
+} cb_error_info_t;
 
 /* Ensure atomic index size does not exceed index size */
 #if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L)
@@ -193,16 +175,12 @@ typedef enum {
     #define CB_MODE_2_POWER_OF_2_CHECK(size) ((void)0)
 #endif
 
-/* Buffer structure - packed to eliminate padding between members */
-/* This fixes the pxq bug where padding bytes could corrupt overwrite mode */
-#ifdef __GNUC__
-    typedef struct __attribute__((packed, aligned(1)))
-#elif defined(_MSC_VER)
-    #pragma pack(push, 1)
-    typedef struct
-#else
-    typedef struct
-#endif
+/* Buffer structure.
+ * Deliberately NOT packed: the atomic indices must keep their natural alignment
+ * to stay lock-free/atomic on all targets. (The old "pxq" corruption that packing
+ * was meant to address was caused by a 4-byte access to the 1-byte overwrite flag,
+ * which is fixed in cb.c.) */
+typedef struct
 {
     CbItem *buf;
     CbIndex size;
@@ -217,13 +195,9 @@ typedef enum {
     volatile uint8_t overwrite;  // Overwrite mode flag (1-byte for correct atomic access)
 #endif
 
-    /* Last error information - packed struct already */
+    /* Last error information */
     cb_error_info_t last_error;
 } cb;
-
-#ifdef _MSC_VER
-    #pragma pack(pop)
-#endif
 
 /* Initialization */
 void cb_init(cb *const cb_ptr, CbItem bufferStorage[], CbIndex bufferLength);

@@ -19,11 +19,12 @@
 #include <stdexcept>
 #include <array>
 #include <memory>
+#include <type_traits>
 
 // Include the C header
 #include "cb.h"
 
-namespace cb {
+namespace cbpp {
 
 /**
  * @brief Base circular buffer class
@@ -40,6 +41,8 @@ template<typename T, std::size_t N>
 class CircularBuffer {
 public:
     static_assert(N > 0, "Buffer size must be greater than 0");
+    static_assert(std::is_same<T, CbItem>::value,
+                  "T must match CbItem (set CB_ITEM_TYPE when building the C library)");
     
     using value_type = T;
     using size_type = std::size_t;
@@ -49,7 +52,7 @@ public:
     /**
      * @brief Construct a circular buffer
      */
-    CircularBuffer() : buffer_(), storage_() {
+    CircularBuffer() : cb_(), storage_() {
         cb_init(&cb_, storage_.data(), N);
     }
     
@@ -83,7 +86,7 @@ public:
      * @return true if buffer is empty
      */
     bool empty() const noexcept {
-        return cb_is_empty(&cb_);
+        return cb_is_empty(const_cast<::cb*>(&cb_));
     }
     
     /**
@@ -91,7 +94,7 @@ public:
      * @return true if buffer is full
      */
     bool full() const noexcept {
-        return cb_is_full(&cb_);
+        return cb_is_full(const_cast<::cb*>(&cb_));
     }
     
     /**
@@ -99,7 +102,7 @@ public:
      * @return Number of items currently in the buffer
      */
     size_type size() const noexcept {
-        return static_cast<size_type>(cb_dataSize(&cb_));
+        return static_cast<size_type>(cb_dataSize(const_cast<::cb*>(&cb_)));
     }
     
     /**
@@ -115,7 +118,7 @@ public:
      * @return Number of free slots in the buffer
      */
     size_type free_space() const noexcept {
-        return static_cast<size_type>(cb_freeSpace(&cb_));
+        return static_cast<size_type>(cb_freeSpace(const_cast<::cb*>(&cb_)));
     }
     
     /**
@@ -233,6 +236,6 @@ using CArrayBuffer = CircularBuffer<T, N>;
 template<typename T>
 using Buffer = CircularBuffer<T, 256>;  // Default size of 256
 
-} // namespace cb
+} // namespace cbpp
 
 #endif // CB_HPP

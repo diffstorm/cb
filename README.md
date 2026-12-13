@@ -35,7 +35,7 @@ A lock-free circular buffer for embedded systems, real-time applications, and mu
 - **Peek functionality**: Read data without removing it
 - **Buffer validation**: Integrity checks to detect corruption
 - **Memory pool support**: Share memory across multiple buffers ([see src/cb_pool.h](src/cb_pool.h))
-- **C++ template wrapper**: Type-safe C++ interface ([see src/cb.hpp](src/cb.hpp))
+- **C++ template wrapper**: Type-safe C++ interface, `cbpp::CircularBuffer<T, N>` ([see src/cb.hpp](src/cb.hpp))
 - **Static analysis support**: Compiler hints for static analyzers ([see src/cb.h](src/cb.h))
 
 ## Getting Started
