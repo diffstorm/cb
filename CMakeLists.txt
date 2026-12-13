@@ -45,15 +45,6 @@ target_include_directories(cb
 )
 
 # Demo programs
-add_executable(demo demo/demo.c)
-target_link_libraries(demo PRIVATE cb)
-
-add_executable(demo_mutex demo/demo_mutex.c)
-target_link_libraries(demo_mutex PRIVATE cb)
-if(UNIX)
-    target_link_libraries(demo_mutex PRIVATE pthread)
-endif()
-
 add_executable(demo_bulk demo/demo_bulk.c)
 target_link_libraries(demo_bulk PRIVATE cb)
 
@@ -63,11 +54,20 @@ target_link_libraries(demo_overwrite PRIVATE cb)
 add_executable(demo_enhanced demo/demo_enhanced.c)
 target_link_libraries(demo_enhanced PRIVATE cb)
 
-add_executable(demo_stats demo/demo_stats.c)
-target_link_libraries(demo_stats PRIVATE cb)
+# These demos use pthreads / unistd.h and are only built on POSIX systems
+if(UNIX)
+    add_executable(demo demo/demo.c)
+    target_link_libraries(demo PRIVATE cb pthread)
 
-add_executable(demo_timeout demo/demo_timeout.c)
-target_link_libraries(demo_timeout PRIVATE cb)
+    add_executable(demo_mutex demo/demo_mutex.c)
+    target_link_libraries(demo_mutex PRIVATE cb pthread)
+
+    add_executable(demo_stats demo/demo_stats.c)
+    target_link_libraries(demo_stats PRIVATE cb)
+
+    add_executable(demo_timeout demo/demo_timeout.c)
+    target_link_libraries(demo_timeout PRIVATE cb pthread)
+endif()
 
 # Enable testing and add tests directory (optional)
 option(CB_BUILD_TESTS "Build tests (requires GTest)" ON)
