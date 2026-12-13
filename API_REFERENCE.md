@@ -69,10 +69,12 @@ typedef struct
     CbIndex size;             // Buffer size in items
     CbAtomicIndex in;         // Producer index (atomic)
     CbAtomicIndex out;        // Consumer index (atomic)
-    CbAtomicIndex overwrite;  // Overwrite mode flag (atomic)
+    uint8_t overwrite;        // Overwrite mode flag (atomic)
     cb_error_info_t last_error; // Last error information
 } cb;
 ```
+
+`in`, `out` and `overwrite` are `_Atomic` when C11 atomics are available and `volatile` otherwise. The underlying types are the same in both cases, so C and C++ code see the same layout (checked at compile time).
 
 ### Error Codes
 
@@ -574,6 +576,8 @@ void cb_set_overwrite(cb *cb_ptr, bool enable);
 
 Enables or disables overwrite mode.
 
+> **Warning:** Overwrite mode is not safe with a concurrent consumer. When the buffer is full, the producer advances the consumer's index (`out`) to drop the oldest item, so producer and consumer would both write it. Use overwrite mode only when the producer and consumer run in the same thread/context, or protect both sides with a lock.
+
 **Parameters:**
 - `cb_ptr`: Pointer to the circular buffer
 - `enable`: `true` to enable overwrite mode, `false` to disable
@@ -670,6 +674,10 @@ Clears the last error information for a buffer.
 
 ## Statistics Functions
 
+Statistics are compiled in only when `CB_ENABLE_STATISTICS=1` (CMake option `CB_ENABLE_STATISTICS`, **off by default**). Without it, these functions are no-ops and return zeroed statistics.
+
+> **Warning:** Statistics are not thread-safe. The producer and consumer update shared counters without synchronization, so counts can be inaccurate when both run concurrently. Use them as a debugging aid.
+
 ```c
 void cb_reset_stats(cb *cb_ptr);
 ```
@@ -759,6 +767,8 @@ The following operations are not thread-safe and should not be called concurrent
 - Multiple producers calling `cb_insert()` concurrently
 - Multiple consumers calling `cb_remove()` concurrently
 - Calling `cb_set_overwrite()` while other operations are in progress
+- Inserting with overwrite mode enabled while a consumer runs concurrently (the producer then also writes the consumer's index)
+- Statistics counters (`CB_ENABLE_STATISTICS`) under concurrent producer/consumer use (counts may be inaccurate; buffer data is unaffected)
 
 ### Thread-Safe Operations
 

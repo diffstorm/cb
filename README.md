@@ -6,7 +6,7 @@
 [![Code Coverage](https://codecov.io/gh/diffstorm/cb/branch/main/graph/badge.svg)](https://codecov.io/gh/diffstorm/cb)
 ![GitHub Stars](https://img.shields.io/github/stars/diffstorm/cb?style=social)
 ![Platforms](https://img.shields.io/badge/platforms-Linux%20|%20Windows%20|%20macOS%20|%20Embedded-lightgrey)
-![Version](https://img.shields.io/badge/version-1.4-blue)
+![Version](https://img.shields.io/badge/version-1.5-blue)
 
 A lock-free circular buffer for embedded systems, real-time applications, and multi-threaded environments. This library provides a thread-safe ring buffer with ISR-safe operations and comprehensive error handling.
 
@@ -31,7 +31,7 @@ A lock-free circular buffer for embedded systems, real-time applications, and mu
 - **Configurable performance modes**: Balance safety vs speed (default 0=balanced, 1=high-perf, 2=max-perf)
 - **Thoroughly tested**: 37 tests with 100% pass rate
 - **Bulk operations**: Efficiently transfer multiple items at once
-- **Overwrite mode**: Optional automatic overwrite of oldest data
+- **Overwrite mode**: Optional automatic overwrite of oldest data (single-context or externally locked use only)
 - **Peek functionality**: Read data without removing it
 - **Buffer validation**: Integrity checks to detect corruption
 - **Memory pool support**: Share memory across multiple buffers ([see src/cb_pool.h](src/cb_pool.h))
@@ -43,8 +43,8 @@ A lock-free circular buffer for embedded systems, real-time applications, and mu
 ### Prerequisites
 
 - C compiler (GCC, Clang, MSVC, or embedded toolchain)
-- CMake (>= 3.10)
-- GoogleTest (for running tests)
+- CMake (>= 3.10; >= 3.14 to download GoogleTest automatically)
+- GoogleTest (for running tests; downloaded automatically if not installed)
 
 ### Building
 
@@ -79,7 +79,7 @@ make
 # Run enhanced error handling demo
 ./demo_enhanced
 
-# Run statistics demo
+# Run statistics demo (requires -DCB_ENABLE_STATISTICS=ON)
 ./demo_stats
 
 # Run timeout operations demo
@@ -101,7 +101,7 @@ make
 # Run timeout functionality tests
 ./tests/test_timeout
 
-# Run statistics tests
+# Run statistics tests (built only with -DCB_ENABLE_STATISTICS=ON)
 ./tests/test_stats
 ```
 
@@ -189,7 +189,9 @@ switch (result) {
     case CB_SUCCESS:
         break;
     case CB_ERROR_BUFFER_FULL:
-        // Enable overwrite mode and retry
+        // Drop the oldest item and retry. Overwrite mode moves the consumer's
+        // index, so only do this when producer and consumer share a context
+        // (or are externally locked) - see Thread Safety below.
         cb_set_overwrite(&my_buffer, true);
         cb_insert_ex(&my_buffer, sensor_reading);
         break;
@@ -206,6 +208,10 @@ The circular buffer is designed for single-producer, single-consumer scenarios:
 - Another thread/ISR can safely call remove functions
 - Both can happen concurrently without locks
 
+Exceptions:
+- **Overwrite mode** is not safe with a concurrent consumer: when full, the producer advances the consumer's index. Use it only when producer and consumer run in the same thread/context, or lock both sides.
+- **Statistics** (`CB_ENABLE_STATISTICS`, off by default) are not thread-safe; counts may be inaccurate under concurrent use.
+
 For detailed thread safety guidelines and limitations, see the [Thread Safety Considerations](API_REFERENCE.md#thread-safety-considerations) section in the API Reference.
 
 ## Configuration Options
@@ -215,6 +221,7 @@ The library provides several configuration options:
 - **Memory Barriers**: Enable/disable with `#define CB_USE_MEMORY_BARRIERS`
 - **Overwrite Mode**: Control with `cb_set_overwrite()` function
 - **Item Type**: Customize with `#define CB_ITEM_TYPE`
+- **Statistics**: CMake option `CB_ENABLE_STATISTICS` (default `OFF`, not thread-safe)
 
 See the [API Reference](API_REFERENCE.md) for detailed configuration information.
 
