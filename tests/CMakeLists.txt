@@ -1,55 +1,40 @@
 cmake_minimum_required(VERSION 3.10)
 
-# Find GTest package
-find_package(GTest REQUIRED)
+# Use an installed GoogleTest if available, otherwise download it.
+find_package(GTest QUIET)
+if(NOT GTest_FOUND)
+    if(CMAKE_VERSION VERSION_LESS 3.14)
+        message(FATAL_ERROR "GoogleTest not found. Install it, or use CMake >= 3.14 to download it automatically, or configure with -DCB_BUILD_TESTS=OFF.")
+    endif()
+    message(STATUS "GoogleTest not found - downloading v1.15.2")
+    include(FetchContent)
+    FetchContent_Declare(
+        googletest
+        URL https://github.com/google/googletest/archive/refs/tags/v1.15.2.tar.gz
+    )
+    # Match the project's MSVC runtime (/MD) and keep GoogleTest out of 'install'
+    set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
+    set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+    set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)
+    FetchContent_MakeAvailable(googletest)
+endif()
 
-# Define test targets
-add_executable(test_basic test_basic.cpp)
-target_link_libraries(test_basic
-    PRIVATE
-    cb
-    GTest::GTest
-    GTest::Main
-)
+# Target names differ between GoogleTest's own targets / newer FindGTest
+# (GTest::gtest, GTest::gtest_main) and older FindGTest (GTest::GTest, GTest::Main).
+if(TARGET GTest::gtest_main)
+    set(CB_GTEST_LIBS GTest::gtest GTest::gtest_main)
+else()
+    set(CB_GTEST_LIBS GTest::GTest GTest::Main)
+endif()
 
-add_executable(test_advanced test_advanced.cpp)
-target_link_libraries(test_advanced
-    PRIVATE
-    cb
-    GTest::GTest
-    GTest::Main
-)
+set(CB_TESTS test_basic test_advanced test_error test_timeout)
+# Statistics tests only make sense when statistics are compiled in
+if(CB_ENABLE_STATISTICS)
+    list(APPEND CB_TESTS test_stats)
+endif()
 
-add_executable(test_error test_error.cpp)
-target_link_libraries(test_error
-    PRIVATE
-    cb
-    GTest::GTest
-    GTest::Main
-)
-
-add_executable(test_timeout test_timeout.cpp)
-target_link_libraries(test_timeout
-    PRIVATE
-    cb
-    GTest::GTest
-    GTest::Main
-)
-
-add_executable(test_stats test_stats.cpp)
-target_link_libraries(test_stats
-    PRIVATE
-    cb
-    GTest::GTest
-    GTest::Main
-)
-
-# Register tests
-add_test(NAME test_basic COMMAND test_basic)
-add_test(NAME test_advanced COMMAND test_advanced)
-add_test(NAME test_error COMMAND test_error)
-add_test(NAME test_timeout COMMAND test_timeout)
-add_test(NAME test_stats COMMAND test_stats)
-
-# Enable testing
-enable_testing()
+foreach(t ${CB_TESTS})
+    add_executable(${t} ${t}.cpp)
+    target_link_libraries(${t} PRIVATE cb ${CB_GTEST_LIBS})
+    add_test(NAME ${t} COMMAND ${t})
+endforeach()

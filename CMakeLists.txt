@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.10)
-project(cb VERSION 1.4 LANGUAGES C CXX)
+project(cb VERSION 1.5 LANGUAGES C CXX)
 
 # Set C/C++ standards
 set(CMAKE_C_STANDARD 11)
@@ -13,7 +13,9 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 # Configuration options
-option(CB_ENABLE_STATISTICS "Enable statistics tracking in circular buffer" ON)
+# Statistics are a debugging aid and are NOT thread-safe (producer and consumer
+# update shared counters without synchronization), so they are off by default.
+option(CB_ENABLE_STATISTICS "Enable statistics tracking in circular buffer (not thread-safe)" OFF)
 
 # Add compile definitions based on options
 if(CB_ENABLE_STATISTICS)
