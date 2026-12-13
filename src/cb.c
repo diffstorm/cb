@@ -644,6 +644,7 @@ cb_result_t cb_remove_bulk_ex(cb *cb_ptr, CbItem *items, CbIndex count, CbIndex 
     if (count >= CB_MEMCPY_THRESHOLD) {
         CbIndex current_out = CB_ATOMIC_LOAD_OUT(cb_ptr);
         CbIndex current_in = CB_ATOMIC_LOAD_IN(cb_ptr);
+        CB_PERF_MEMORY_BARRIER();
         CbIndex data_size;
         
         if (current_in >= current_out) {
