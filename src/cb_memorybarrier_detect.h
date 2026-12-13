@@ -206,12 +206,25 @@
 
 		/* ---------- COMPILER BARRIERS ---------- */
 		#elif defined(__GNUC__) || defined(__clang__)
-			#define CB_MEMORY_BARRIER() __asm__ __volatile__("" ::: "memory")
+			#if defined(__i386__) || defined(__x86_64__)
+				/* x86 (TSO): a compiler barrier gives the acquire/release ordering SPSC needs */
+				#define CB_MEMORY_BARRIER() __asm__ __volatile__("" ::: "memory")
+			#else
+				/* Other architectures not matched above (e.g. 32-bit ARMv7-A Linux) are
+				 * weakly ordered: a compiler-only barrier is not enough there. */
+				#define CB_MEMORY_BARRIER() __sync_synchronize()
+			#endif
 
 		#elif defined(_MSC_VER)
 			#include <intrin.h>
-			#pragma intrinsic(_ReadWriteBarrier)
-			#define CB_MEMORY_BARRIER() _ReadWriteBarrier()
+			#if defined(_M_ARM64)
+				#define CB_MEMORY_BARRIER() __dmb(_ARM64_BARRIER_ISH)
+			#elif defined(_M_ARM)
+				#define CB_MEMORY_BARRIER() __dmb(_ARM_BARRIER_ISH)
+			#else
+				#pragma intrinsic(_ReadWriteBarrier)
+				#define CB_MEMORY_BARRIER() _ReadWriteBarrier()
+			#endif
 
 		#elif defined(__ICCARM__) || defined(__IAR_SYSTEMS_ICC__)
 			#include <intrinsics.h>

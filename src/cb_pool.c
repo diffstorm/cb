@@ -58,11 +58,36 @@ cb_pool_result_t cb_pool_create_buffer(cb_pool_t *pool, cb **buffer, CbIndex siz
     /* Find a free buffer slot */
     for (size_t i = 0; i < CB_POOL_MAX_BUFFERS; i++) {
         if (!pool->in_use[i]) {
-            /* Initialize this buffer */
-            CbIndex offset = pool->allocated;
+            /* First-fit search for a free region that does not overlap any live buffer.
+             * (Using 'allocated' as the next offset is wrong once a buffer other than
+             * the last one has been destroyed: the new region would overlap live data.) */
+            CbIndex offset = 0;
+            bool moved;
+            do {
+                moved = false;
+                for (size_t j = 0; j < CB_POOL_MAX_BUFFERS; j++) {
+                    if (!pool->in_use[j]) {
+                        continue;
+                    }
+                    CbIndex b_start = (CbIndex)(pool->buffers[j].buf - pool->pool);
+                    CbIndex b_end = b_start + pool->buffers[j].size;
+                    if (offset < b_end && b_start < offset + size) {
+                        offset = b_end;
+                        moved = true;
+                    }
+                }
+            } while (moved && offset <= pool->pool_size - size);
+            
+            if (offset > pool->pool_size - size) {
+                /* Enough total space, but no contiguous gap large enough */
+                return CB_POOL_ERROR_OUT_OF_MEMORY;
+            }
+            
             CbItem *buffer_storage = &pool->pool[offset];
             
-            cb_init_ex(&pool->buffers[i], buffer_storage, size);
+            if (cb_init_ex(&pool->buffers[i], buffer_storage, size) != CB_SUCCESS) {
+                return CB_POOL_ERROR_INVALID_SIZE;
+            }
             
             pool->in_use[i] = true;
             pool->allocated += size;

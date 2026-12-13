@@ -49,6 +49,9 @@
 #include "cb.h"
 #include <string.h>  // For memset, memcpy
 #include <time.h>    // For timespec_get in timeout functions
+#if defined(_WIN32) || defined(_WIN64)
+    #include <windows.h>  // For Sleep() (not pulled in by cb.h when C11 atomics are used)
+#endif
 
 /* ======================== PERFORMANCE MODE IMPLEMENTATION ======================== */
 /* 
@@ -92,15 +95,19 @@
         return err_code; \
     } while(0)
 
-/* Atomic operations wrappers for C11 atomics */
+/* Atomic operations wrappers for C11 atomics.
+ * The fields are declared with their real atomic types (atomic_uint / atomic_bool),
+ * so access them directly. Going through CB_ATOMIC_LOAD/STORE would cast every
+ * field to a fixed-width atomic type; for the 1-byte 'overwrite' flag that meant a
+ * 4-byte access that read and clobbered the adjacent last_error bytes. */
 #if CB_HAS_C11_ATOMICS
-    #define CB_ATOMIC_LOAD_IN(cb_ptr)  CB_PERF_ATOMIC_LOAD(&(cb_ptr)->in)
-    #define CB_ATOMIC_LOAD_OUT(cb_ptr) CB_PERF_ATOMIC_LOAD(&(cb_ptr)->out)
-    #define CB_ATOMIC_LOAD_OW(cb_ptr)  CB_PERF_ATOMIC_LOAD(&(cb_ptr)->overwrite)
+    #define CB_ATOMIC_LOAD_IN(cb_ptr)  atomic_load_explicit(&(cb_ptr)->in, memory_order_relaxed)
+    #define CB_ATOMIC_LOAD_OUT(cb_ptr) atomic_load_explicit(&(cb_ptr)->out, memory_order_relaxed)
+    #define CB_ATOMIC_LOAD_OW(cb_ptr)  atomic_load_explicit(&(cb_ptr)->overwrite, memory_order_relaxed)
     
-    #define CB_ATOMIC_STORE_IN(cb_ptr, val)  CB_PERF_ATOMIC_STORE(&(cb_ptr)->in, (val))
-    #define CB_ATOMIC_STORE_OUT(cb_ptr, val) CB_PERF_ATOMIC_STORE(&(cb_ptr)->out, (val))
-    #define CB_ATOMIC_STORE_OW(cb_ptr, val)  CB_PERF_ATOMIC_STORE(&(cb_ptr)->overwrite, (val))
+    #define CB_ATOMIC_STORE_IN(cb_ptr, val)  atomic_store_explicit(&(cb_ptr)->in, (unsigned int)(val), memory_order_relaxed)
+    #define CB_ATOMIC_STORE_OUT(cb_ptr, val) atomic_store_explicit(&(cb_ptr)->out, (unsigned int)(val), memory_order_relaxed)
+    #define CB_ATOMIC_STORE_OW(cb_ptr, val)  atomic_store_explicit(&(cb_ptr)->overwrite, (val) != 0, memory_order_relaxed)
 #else
     #define CB_ATOMIC_LOAD_IN(cb_ptr)  CB_PERF_ATOMIC_LOAD(&(cb_ptr)->in)
     #define CB_ATOMIC_LOAD_OUT(cb_ptr) CB_PERF_ATOMIC_LOAD(&(cb_ptr)->out)
@@ -151,14 +158,14 @@ static int cb_find_or_register_buffer(cb *const cb_ptr) {
     return -1;
 }
 
-/* Helper function to update statistics */
-static void cb_update_stats(cb *const cb_ptr, CbIndex data_size, bool is_insert, bool is_success) {
+/* Helper function to update statistics (n = number of items for successful ops) */
+static void cb_update_stats_n(cb *const cb_ptr, CbIndex data_size, bool is_insert, bool is_success, CbIndex n) {
     int idx = cb_find_or_register_buffer(cb_ptr);
     if (idx < 0) return;
     
     if (is_insert) {
         if (is_success) {
-            cb_stats[idx].total_inserts++;
+            cb_stats[idx].total_inserts += n;
             if (data_size > cb_stats[idx].peak_usage) {
                 cb_stats[idx].peak_usage = data_size;
             }
@@ -167,11 +174,15 @@ static void cb_update_stats(cb *const cb_ptr, CbIndex data_size, bool is_insert,
         }
     } else {
         if (is_success) {
-            cb_stats[idx].total_removes++;
+            cb_stats[idx].total_removes += n;
         } else {
             cb_stats[idx].underflow_count++;
         }
     }
+}
+
+static void cb_update_stats(cb *const cb_ptr, CbIndex data_size, bool is_insert, bool is_success) {
+    cb_update_stats_n(cb_ptr, data_size, is_insert, is_success, 1);
 }
 #else
 /* Stub functions when statistics are disabled */
@@ -186,6 +197,7 @@ static void cb_update_stats(cb *const cb_ptr, CbIndex data_size, bool is_insert,
     (void)is_insert;   /* Unused parameter */
     (void)is_success;  /* Unused parameter */
 }
+
 #endif /* CB_ENABLE_STATISTICS */
 
 void cb_init(cb *const cb_ptr, CbItem bufferStorage[], CbIndex bufferLength) {
@@ -291,8 +303,8 @@ cb_result_t cb_freeSpace_ex(cb *const cb_ptr, CbIndex *freeSpace) {
         return CB_ERROR_INVALID_SIZE;
     }
     
-    CbIndex in = CB_ATOMIC_LOAD(&cb_ptr->in);
-    CbIndex out = CB_ATOMIC_LOAD(&cb_ptr->out);
+    CbIndex in = CB_ATOMIC_LOAD_IN(cb_ptr);
+    CbIndex out = CB_ATOMIC_LOAD_OUT(cb_ptr);
     
     if (in >= out) {
         *freeSpace = (cb_ptr->size - 1) - (in - out);
@@ -329,8 +341,8 @@ cb_result_t cb_dataSize_ex(cb *const cb_ptr, CbIndex *dataSize) {
         return CB_ERROR_INVALID_SIZE;
     }
     
-    CbIndex in = CB_ATOMIC_LOAD(&cb_ptr->in);
-    CbIndex out = CB_ATOMIC_LOAD(&cb_ptr->out);
+    CbIndex in = CB_ATOMIC_LOAD_IN(cb_ptr);
+    CbIndex out = CB_ATOMIC_LOAD_OUT(cb_ptr);
     
     if (in >= out) {
         *dataSize = in - out;
@@ -412,6 +424,8 @@ cb_result_t cb_insert_ex(cb *const cb_ptr, CbItem const item) {
     CbIndex current_in = CB_ATOMIC_LOAD_IN(cb_ptr);
     CbIndex next_in = CB_PERF_MODULO(cb_ptr, current_in + 1);
     CbIndex current_out = CB_ATOMIC_LOAD_OUT(cb_ptr);
+    /* Order the read of the consumer's index before writing the slot it released */
+    CB_PERF_MEMORY_BARRIER();
     
     if (next_in == current_out) {
         if (CB_ATOMIC_LOAD_OW(cb_ptr)) {
@@ -553,6 +567,8 @@ cb_result_t cb_insert_bulk_ex(cb *cb_ptr, const CbItem *items, CbIndex count, Cb
     if (count >= CB_MEMCPY_THRESHOLD && count <= cb_ptr->size) {
         CbIndex current_in = CB_ATOMIC_LOAD_IN(cb_ptr);
         CbIndex current_out = CB_ATOMIC_LOAD_OUT(cb_ptr);
+        /* Order the read of the consumer's index before writing the slots it released */
+        CB_PERF_MEMORY_BARRIER();
         CbIndex free_space;
         
         if (current_in >= current_out) {
@@ -578,6 +594,10 @@ cb_result_t cb_insert_bulk_ex(cb *cb_ptr, const CbItem *items, CbIndex count, Cb
             /* Update index atomically */
             CB_PERF_MEMORY_BARRIER();
             CB_ATOMIC_STORE_IN(cb_ptr, CB_PERF_MODULO(cb_ptr, current_in + count));
+            
+            #if defined(CB_ENABLE_STATISTICS) && CB_ENABLE_STATISTICS
+            cb_update_stats_n(cb_ptr, cb_dataSize(cb_ptr), true, true, count);
+            #endif
             
             *inserted = count;
             return CB_SUCCESS;
@@ -670,6 +690,10 @@ cb_result_t cb_remove_bulk_ex(cb *cb_ptr, CbItem *items, CbIndex count, CbIndex 
             /* Update index atomically */
             CB_PERF_MEMORY_BARRIER();
             CB_ATOMIC_STORE_OUT(cb_ptr, CB_PERF_MODULO(cb_ptr, current_out + count));
+            
+            #if defined(CB_ENABLE_STATISTICS) && CB_ENABLE_STATISTICS
+            cb_update_stats_n(cb_ptr, cb_dataSize(cb_ptr), false, true, count);
+            #endif
             
             *removed = count;
             return CB_SUCCESS;
