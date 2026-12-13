@@ -12,11 +12,15 @@
          3. Optimal for lock-free operation
   
    Detection priority:
-   1. Standard C11 atomics
-   2. RTOS-specific atomic types
-   3. Architecture-specific atomic guarantees
-   4. Compiler-specific atomic implementations
-   5. Size-based fallbacks
+   1. RTOS-specific atomic types
+   2. Architecture-specific atomic guarantees
+   3. Compiler-specific atomic implementations
+   4. Size-based fallbacks
+
+   @note The selection must NOT depend on the language (C vs C++) or on C11 atomics
+         support, because C and C++ translation units must agree on the layout of
+         the cb struct. When C11 atomics are available, cb.h wraps this type in
+         _Atomic() and checks at compile time that the size/alignment are unchanged.
 
    @date 2025-07-16
    @version 1.2
@@ -27,17 +31,8 @@
 
 #ifndef CB_ATOMIC_INDEX_TYPE
 
-/* ======================== STANDARD C11 ATOMICS ======================== */
-#if __STDC_VERSION__ >= 201112L && !defined(__STDC_NO_ATOMICS__)
-    #include <stdatomic.h>
-    #if defined(ATOMIC_POINTER_LOCK_FREE) && ATOMIC_POINTER_LOCK_FREE == 2
-        #define CB_ATOMIC_INDEX_TYPE atomic_uintptr_t
-    #else
-        #define CB_ATOMIC_INDEX_TYPE atomic_uint_fast32_t
-    #endif
-
 /* ========================= RTOS-SPECIFIC TYPES ======================== */
-#elif defined(CONFIG_ZEPHYR) || defined(__ZEPHYR__)
+#if defined(CONFIG_ZEPHYR) || defined(__ZEPHYR__)
     #include <sys/atomic.h>
     #define CB_ATOMIC_INDEX_TYPE atomic_t
 
@@ -148,12 +143,12 @@
     #endif
 
 #elif defined(__GNUC__) || defined(__clang__)
-    /* GCC/Clang: Use __atomic types */
+    /* GCC/Clang: pointer-sized unsigned integer */
     #if defined(__SIZEOF_POINTER__)
         #if __SIZEOF_POINTER__ == 8
-            #define CB_ATOMIC_INDEX_TYPE __atomic_uint_fast64_t
+            #define CB_ATOMIC_INDEX_TYPE uint64_t
         #else
-            #define CB_ATOMIC_INDEX_TYPE __atomic_uint_fast32_t
+            #define CB_ATOMIC_INDEX_TYPE uint32_t
         #endif
     #else
         /* Conservative fallback */
@@ -161,11 +156,11 @@
     #endif
 
 #elif defined(_MSC_VER)
-    /* MSVC: Use volatile as atomic for compatible sizes */
+    /* MSVC */
     #if defined(_WIN64)
-        #define CB_ATOMIC_INDEX_TYPE volatile uint64_t
+        #define CB_ATOMIC_INDEX_TYPE uint64_t
     #else
-        #define CB_ATOMIC_INDEX_TYPE volatile uint32_t
+        #define CB_ATOMIC_INDEX_TYPE uint32_t
     #endif
 
 /* ===================== SIZE-BASED FALLBACKS ========================== */

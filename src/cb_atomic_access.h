@@ -28,23 +28,11 @@
  */
 
 /* ======================== C11 Standard Atomics ======================== */
-#if __STDC_VERSION__ >= 201112L && !defined(__STDC_NO_ATOMICS__)
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L && !defined(__STDC_NO_ATOMICS__)
     #include <stdatomic.h>
-    /* Use appropriate atomic type based on CB_ATOMIC_INDEX_TYPE */
-    #if CB_ATOMIC_INDEX_TYPE == uint32_t
-        #define CB_ATOMIC_LOAD(ptr) atomic_load_explicit((_Atomic(uint32_t)*)(ptr), memory_order_relaxed)
-        #define CB_ATOMIC_STORE(ptr, val) atomic_store_explicit((_Atomic(uint32_t)*)(ptr), (uint32_t)(val), memory_order_relaxed)
-    #elif CB_ATOMIC_INDEX_TYPE == uint16_t
-        #define CB_ATOMIC_LOAD(ptr) atomic_load_explicit((_Atomic(uint16_t)*)(ptr), memory_order_relaxed)
-        #define CB_ATOMIC_STORE(ptr, val) atomic_store_explicit((_Atomic(uint16_t)*)(ptr), (uint16_t)(val), memory_order_relaxed)
-    #elif CB_ATOMIC_INDEX_TYPE == uint64_t
-        #define CB_ATOMIC_LOAD(ptr) atomic_load_explicit((_Atomic(uint64_t)*)(ptr), memory_order_relaxed)
-        #define CB_ATOMIC_STORE(ptr, val) atomic_store_explicit((_Atomic(uint64_t)*)(ptr), (uint64_t)(val), memory_order_relaxed)
-    #else
-        /* Fallback to uintptr_t for compatibility */
-        #define CB_ATOMIC_LOAD(ptr) atomic_load_explicit((_Atomic(uintptr_t)*)(ptr), memory_order_relaxed)
-        #define CB_ATOMIC_STORE(ptr, val) atomic_store_explicit((_Atomic(uintptr_t)*)(ptr), (uintptr_t)(val), memory_order_relaxed)
-    #endif
+    /* ptr must point to an _Atomic object (the cb indices are declared _Atomic in this mode) */
+    #define CB_ATOMIC_LOAD(ptr) atomic_load_explicit((ptr), memory_order_relaxed)
+    #define CB_ATOMIC_STORE(ptr, val) atomic_store_explicit((ptr), (val), memory_order_relaxed)
 
 /* ====================== GCC/Clang Intrinsics ========================= */
 #elif defined(__GNUC__) || defined(__clang__)
@@ -58,8 +46,15 @@
         #define CB_ATOMIC_LOAD(ptr) (*(ptr))
         #define CB_ATOMIC_STORE(ptr, val) (*(ptr) = (val))
     #elif defined(_M_ARM) || defined(_M_ARM64)
-        #define CB_ATOMIC_LOAD(ptr) __iso_volatile_load32((volatile long*)(ptr))
-        #define CB_ATOMIC_STORE(ptr, val) __iso_volatile_store32((volatile long*)(ptr), (val))
+        /* Pick the access width from the object size (index may be 32- or 64-bit) */
+        #define CB_ATOMIC_LOAD(ptr) \
+            ((sizeof(*(ptr)) == 8) \
+                ? (uint64_t)__iso_volatile_load64((volatile const __int64*)(ptr)) \
+                : (uint64_t)(uint32_t)__iso_volatile_load32((volatile const __int32*)(ptr)))
+        #define CB_ATOMIC_STORE(ptr, val) \
+            ((sizeof(*(ptr)) == 8) \
+                ? __iso_volatile_store64((volatile __int64*)(ptr), (__int64)(val)) \
+                : __iso_volatile_store32((volatile __int32*)(ptr), (__int32)(val)))
     #else
         #define CB_ATOMIC_LOAD(ptr) (*(ptr))
         #define CB_ATOMIC_STORE(ptr, val) (*(ptr) = (val))

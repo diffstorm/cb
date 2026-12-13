@@ -39,13 +39,22 @@
     @note This implementation is suitable for 1-producer, 1-consumer scenarios.
          Index types and memory fencing are adapted per platform for correctness.
 
+    @warning Overwrite mode is NOT lock-free safe with a concurrent consumer: when the
+         buffer is full, the producer advances the consumer's index ('out'), so producer
+         and consumer would both write it. Use overwrite mode only when producer and
+         consumer run in the same thread/context, or protect both with a lock.
+
+    @warning Statistics (CB_ENABLE_STATISTICS) are NOT thread-safe: producer and consumer
+         update shared counters without synchronization, so counts may be inaccurate
+         under concurrent use. They are a debugging aid and are disabled by default.
+
     @note Requires compiler barriers for correct memory ordering in
          multi-threaded environments. Current implementation includes
          barriers for GCC-compatible compilers. For other compilers,
          use appropriate memory ordering intrinsics _ReadWriteBarrier(), __memory_changed() etc.
 
     @date 2025-07-16
-    @version 1.4
+    @version 1.5
     @author Eray Ozturk | erayozturk1@gmail.com
     @url github.com/diffstorm
     @license MIT License
@@ -161,6 +170,17 @@ typedef struct {
         (sizeof(CbAtomicIndex) <= sizeof(CbIndex)) ? 1 : -1];
 #endif
 
+/* C and C++ must see the same cb layout. C++ (and C without C11 atomics) uses the
+ * plain types, C11 uses _Atomic() of the same types, so they must not change
+ * size or alignment when made atomic. */
+#if CB_HAS_C11_ATOMICS
+    _Static_assert(sizeof(_Atomic(CbAtomicIndex)) == sizeof(CbAtomicIndex) &&
+                   _Alignof(_Atomic(CbAtomicIndex)) == _Alignof(CbAtomicIndex),
+                   "_Atomic(CbAtomicIndex) must match CbAtomicIndex layout (C/C++ ABI)");
+    _Static_assert(sizeof(_Atomic(uint8_t)) == 1 && _Alignof(_Atomic(uint8_t)) == 1,
+                   "_Atomic(uint8_t) must match uint8_t layout (C/C++ ABI)");
+#endif
+
 /* Power-of-2 buffer size validation - mode 2 requires it */
 #if CB_PERFORMANCE_MODE >= 2
     #ifndef CB_SIZE_POWER_OF_2
@@ -186,12 +206,13 @@ typedef struct
     CbIndex size;
     
 #if CB_HAS_C11_ATOMICS
-    atomic_uint in;
-    atomic_uint out;
-    atomic_bool overwrite;
+    _Atomic(CbAtomicIndex) in;
+    _Atomic(CbAtomicIndex) out;
+    _Atomic(uint8_t) overwrite;
 #else
-    CbAtomicIndex in;
-    CbAtomicIndex out;
+    /* Same underlying types as the C11 branch so C and C++ agree on the layout */
+    volatile CbAtomicIndex in;
+    volatile CbAtomicIndex out;
     volatile uint8_t overwrite;  // Overwrite mode flag (1-byte for correct atomic access)
 #endif
 

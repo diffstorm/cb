@@ -101,13 +101,14 @@
  * field to a fixed-width atomic type; for the 1-byte 'overwrite' flag that meant a
  * 4-byte access that read and clobbered the adjacent last_error bytes. */
 #if CB_HAS_C11_ATOMICS
-    #define CB_ATOMIC_LOAD_IN(cb_ptr)  atomic_load_explicit(&(cb_ptr)->in, memory_order_relaxed)
-    #define CB_ATOMIC_LOAD_OUT(cb_ptr) atomic_load_explicit(&(cb_ptr)->out, memory_order_relaxed)
-    #define CB_ATOMIC_LOAD_OW(cb_ptr)  atomic_load_explicit(&(cb_ptr)->overwrite, memory_order_relaxed)
+    /* Casts only drop const (for const cb* callers); the object types are unchanged */
+    #define CB_ATOMIC_LOAD_IN(cb_ptr)  atomic_load_explicit((_Atomic(CbAtomicIndex) *)&(cb_ptr)->in, memory_order_relaxed)
+    #define CB_ATOMIC_LOAD_OUT(cb_ptr) atomic_load_explicit((_Atomic(CbAtomicIndex) *)&(cb_ptr)->out, memory_order_relaxed)
+    #define CB_ATOMIC_LOAD_OW(cb_ptr)  atomic_load_explicit((_Atomic(uint8_t) *)&(cb_ptr)->overwrite, memory_order_relaxed)
     
-    #define CB_ATOMIC_STORE_IN(cb_ptr, val)  atomic_store_explicit(&(cb_ptr)->in, (unsigned int)(val), memory_order_relaxed)
-    #define CB_ATOMIC_STORE_OUT(cb_ptr, val) atomic_store_explicit(&(cb_ptr)->out, (unsigned int)(val), memory_order_relaxed)
-    #define CB_ATOMIC_STORE_OW(cb_ptr, val)  atomic_store_explicit(&(cb_ptr)->overwrite, (val) != 0, memory_order_relaxed)
+    #define CB_ATOMIC_STORE_IN(cb_ptr, val)  atomic_store_explicit(&(cb_ptr)->in, (CbAtomicIndex)(val), memory_order_relaxed)
+    #define CB_ATOMIC_STORE_OUT(cb_ptr, val) atomic_store_explicit(&(cb_ptr)->out, (CbAtomicIndex)(val), memory_order_relaxed)
+    #define CB_ATOMIC_STORE_OW(cb_ptr, val)  atomic_store_explicit(&(cb_ptr)->overwrite, (uint8_t)((val) != 0), memory_order_relaxed)
 #else
     #define CB_ATOMIC_LOAD_IN(cb_ptr)  CB_PERF_ATOMIC_LOAD(&(cb_ptr)->in)
     #define CB_ATOMIC_LOAD_OUT(cb_ptr) CB_PERF_ATOMIC_LOAD(&(cb_ptr)->out)
@@ -234,7 +235,7 @@ cb_result_t cb_init_ex(cb *const cb_ptr, CbItem bufferStorage[], CbIndex bufferL
         #if CB_HAS_C11_ATOMICS
             atomic_store_explicit(&cb_ptr->in, 0, memory_order_relaxed);
             atomic_store_explicit(&cb_ptr->out, 0, memory_order_relaxed);
-            atomic_store_explicit(&cb_ptr->overwrite, false, memory_order_relaxed);
+            atomic_store_explicit(&cb_ptr->overwrite, 0, memory_order_relaxed);
         #else
             CB_ATOMIC_STORE(&cb_ptr->in, 0);
             CB_ATOMIC_STORE(&cb_ptr->out, 0);
@@ -251,7 +252,7 @@ cb_result_t cb_init_ex(cb *const cb_ptr, CbItem bufferStorage[], CbIndex bufferL
     #if CB_HAS_C11_ATOMICS
         atomic_store_explicit(&cb_ptr->in, 0, memory_order_relaxed);
         atomic_store_explicit(&cb_ptr->out, 0, memory_order_relaxed);
-        atomic_store_explicit(&cb_ptr->overwrite, false, memory_order_relaxed);
+        atomic_store_explicit(&cb_ptr->overwrite, 0, memory_order_relaxed);
     #else
         CB_ATOMIC_STORE(&cb_ptr->in, 0);
         CB_ATOMIC_STORE(&cb_ptr->out, 0);
@@ -358,8 +359,8 @@ bool cb_sanity_check(const cb *cb_ptr) {
     if (!cb_ptr->buf) return false;
     if (cb_ptr->size == 0) return false;
     
-    CbIndex in = CB_ATOMIC_LOAD(&cb_ptr->in);
-    CbIndex out = CB_ATOMIC_LOAD(&cb_ptr->out);
+    CbIndex in = CB_ATOMIC_LOAD_IN(cb_ptr);
+    CbIndex out = CB_ATOMIC_LOAD_OUT(cb_ptr);
     
     if (in >= cb_ptr->size) return false;
     if (out >= cb_ptr->size) return false;
@@ -390,8 +391,8 @@ cb_result_t cb_sanity_check_ex(const cb *cb_ptr, bool *isValid) {
         return CB_ERROR_INVALID_SIZE;
     }
     
-    CbIndex in = CB_ATOMIC_LOAD(&cb_ptr->in);
-    CbIndex out = CB_ATOMIC_LOAD(&cb_ptr->out);
+    CbIndex in = CB_ATOMIC_LOAD_IN(cb_ptr);
+    CbIndex out = CB_ATOMIC_LOAD_OUT(cb_ptr);
     
     if (in >= cb_ptr->size || out >= cb_ptr->size) {
         *isValid = false;
