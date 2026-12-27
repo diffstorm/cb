@@ -63,13 +63,13 @@
     #define CB_ATOMIC_INDEX_TYPE uint32_t
 
 #elif defined(__ARM_ARCH_7M__) || defined(__ARM_ARCH_7EM__) || \
-      defined(__ARM_ARCH_8M_MAIN__) || defined(__CORTEX_M)
-    /* Cortex-M: Atomic 32-bit when aligned and not split (Cortex-M0: 16-bit) */
-    #if defined(__ARM_ARCH_6M__) || defined(__ARM_ARCH_8M_BASE__)
-        #define CB_ATOMIC_INDEX_TYPE uint16_t
-    #else
-        #define CB_ATOMIC_INDEX_TYPE uint32_t
-    #endif
+      defined(__ARM_ARCH_8M_MAIN__)
+    /* Cortex-M4/M7/M33/M33: Atomic 32-bit */
+    #define CB_ATOMIC_INDEX_TYPE uint32_t
+
+#elif defined(__ARM_ARCH_6M__) || defined(__ARM_ARCH_8M_BASE__)
+    /* Cortex-M0/M0+/M23: Atomic 16-bit (no hardware divider) */
+    #define CB_ATOMIC_INDEX_TYPE uint16_t
 
 #elif defined(__riscv)
     /* RISC-V: Atomic 32-bit for RV32, 64-bit for RV64 */

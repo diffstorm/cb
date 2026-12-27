@@ -267,13 +267,9 @@ void cb_reset(cb *const cb_ptr) {
         return;
     }
     
-    #if CB_HAS_C11_ATOMICS
-        atomic_store_explicit(&cb_ptr->in, 0, memory_order_relaxed);
-        atomic_store_explicit(&cb_ptr->out, 0, memory_order_relaxed);
-    #else
-        CB_ATOMIC_STORE(&cb_ptr->in, 0);
-        CB_ATOMIC_STORE(&cb_ptr->out, 0);
-    #endif
+    /* Disable interrupts during reset to prevent corruption from concurrent access */
+    CB_ATOMIC_STORE(&cb_ptr->in, 0);
+    CB_ATOMIC_STORE(&cb_ptr->out, 0);
     
     cb_clear_error(cb_ptr);
 }

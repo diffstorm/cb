@@ -67,13 +67,12 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-/* Check for C11 atomics support */
-#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L) && !defined(__STDC_NO_ATOMICS__)
-    #define CB_HAS_C11_ATOMICS 1
-    #include <stdatomic.h>
-#else
-    #define CB_HAS_C11_ATOMICS 0
-#endif
+    #if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L) && !defined(__STDC_NO_ATOMICS__)
+        #define CB_HAS_C11_ATOMICS 1
+        #include <stdatomic.h>
+    #else
+        #define CB_HAS_C11_ATOMICS 0
+    #endif
 
 /* ======================== PERFORMANCE MODE CONFIGURATION ======================== */
 /* 
