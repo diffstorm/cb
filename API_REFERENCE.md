@@ -89,7 +89,8 @@ typedef enum {
     CB_ERROR_INVALID_COUNT,         // Invalid count parameter for bulk operations
     CB_ERROR_BUFFER_CORRUPTED,      // Buffer integrity check failed
     CB_ERROR_TIMEOUT,               // Operation timed out
-    CB_ERROR_INVALID_PARAMETER      // Invalid parameter value
+    CB_ERROR_INVALID_PARAMETER,     // Invalid parameter value
+    CB_ERROR_NOT_SUPPORTED          // Operation not supported (e.g. timeout without sleep function)
 } cb_result_t;
 ```
 
@@ -176,8 +177,8 @@ Initializes a circular buffer with the provided storage array.
 **Returns:** None
 
 **Notes:**
-- If `cb_ptr` is NULL or `length` is 0, the function will silently fail
-- The buffer size is limited to `CbIndex` maximum value minus 1
+- If `cb_ptr` is NULL, `buffer` is NULL, `length` is 0, or `length - 1` exceeds `CB_ATOMIC_INDEX_MAX`, initialization fails and leaves `size` set to 0
+- Because one slot is kept empty to distinguish full from empty, a buffer of `length` slots holds up to `length - 1` items; `length` cannot exceed `CB_ATOMIC_INDEX_MAX + 1` (for example, 65,536 slots on Cortex-M0/M0+/M23 where `CbAtomicIndex` is 16-bit, or 256 slots on classic AVR/ATmega where `CbAtomicIndex` is 8-bit)
 
 ### Detailed API
 
@@ -195,10 +196,10 @@ Initializes a circular buffer with the provided storage array, with detailed err
 **Returns:**
 - `CB_SUCCESS`: Buffer initialized successfully
 - `CB_ERROR_NULL_POINTER`: `cb_ptr` or `buffer` is NULL
-- `CB_ERROR_INVALID_SIZE`: `length` is 0
+- `CB_ERROR_INVALID_SIZE`: `length` is 0, `length - 1` exceeds what `CbAtomicIndex` can hold (`CB_ATOMIC_INDEX_MAX`), or (in performance mode 2) `length` is not a power of 2
 
 **Notes:**
-- Even with invalid parameters, the function will initialize all fields of the buffer structure
+- Even with invalid parameters (when `cb_ptr` is non-NULL), all fields of the buffer structure are initialized to a safe empty state (`size = 0`)
 
 ## Buffer Management
 
@@ -219,7 +220,7 @@ Resets the buffer to its initial empty state without changing the buffer size or
 - This function clears the `in` and `out` indices to 0
 - Error information is also cleared
 - Does not modify the buffer contents (data remains but is considered invalid)
-- Safe to call from any context (thread, ISR, etc.)
+- Only call while no other call on the buffer is running (an interrupted `cb_insert` or `cb_remove` would store its old index plus one afterwards)
 
 **Use Cases:**
 - Circular logs where old data should be discarded
@@ -455,7 +456,31 @@ cb_result_t cb_remove_timeout_ex(cb *const cb_ptr, CbItem *itemOut, uint32_t tim
 **Returns:**
 - `CB_SUCCESS`: Operation completed successfully within the timeout period
 - `CB_ERROR_TIMEOUT`: Operation timed out
+- `CB_ERROR_NOT_SUPPORTED`: Waiting was required (`timeout_ms > 0`) on a platform with no OS sleep and no user-configured sleep function
 - Other error codes as appropriate
+
+### Platform Sleep Configuration (Bare-Metal and Custom RTOS)
+
+```c
+typedef void (*cb_sleep_fn_t)(uint32_t ms);
+void cb_set_sleep_fn(cb_sleep_fn_t fn);
+cb_sleep_fn_t cb_get_sleep_fn(void);
+```
+
+On Windows, POSIX systems (Linux, macOS, QNX, VxWorks), and Zephyr, timeout operations automatically use the operating system's millisecond sleep.
+
+Without an operating system (bare-metal targets such as ARM Cortex-M or AVR, or RTOSes without built-in detection), the C library has no millisecond sleep function. To use non-zero timeouts on those targets, provide a millisecond delay function in either of two ways:
+
+1. **At runtime** during initialization:
+   ```c
+   cb_set_sleep_fn(HAL_Delay);  // or your RTOS / SysTick millisecond delay
+   ```
+2. **At build time** across the whole build:
+   ```
+   -DCB_SLEEP_MS=HAL_Delay
+   ```
+
+If no sleep function is available and an operation with `timeout_ms > 0` needs to wait, it fails immediately with `CB_ERROR_NOT_SUPPORTED` (`false` in the Simple API) rather than spinning without delaying. Do not call non-zero timeout functions from an ISR.
 
 ### Usage Example
 
@@ -706,20 +731,26 @@ Gets the statistics for a buffer.
 
 ### Buffer Item Type
 
-The default item type is `uint8_t`. To use a different type, define `CB_ITEM_TYPE` before including the header:
+The default item type is `uint8_t`. To use a different type, define `CB_ITEM_TYPE` **for the whole build** so that `cb.c` and every file including `cb.h` are compiled with the same type:
 
-```c
-#define CB_ITEM_TYPE uint32_t
-#include "cb.h"
+```cmake
+# CMake option (propagates PUBLIC to cb and all targets linking it)
+cmake -B build -DCB_ITEM_TYPE=uint32_t
+
+# Or directly in compiler flags for all translation units:
+# -DCB_ITEM_TYPE=uint32_t
 ```
+
+> **Warning:** Do not define `CB_ITEM_TYPE` only before `#include "cb.h"` in a single source file. That does not reach `cb.c`, which would remain compiled for `uint8_t` and silently truncate items or corrupt memory.
 
 ### Memory Barriers
 
-Memory barriers can be enabled or disabled:
+Memory barriers can be enabled or disabled for the whole build (e.g. `-DCB_USE_MEMORY_BARRIERS=0`):
 
 ```c
-#define CB_USE_MEMORY_BARRIERS 1  // Enable memory barriers (default)
-#define CB_USE_MEMORY_BARRIERS 0  // Disable memory barriers
+// Pass via build-system compiler flags across all translation units:
+// -DCB_USE_MEMORY_BARRIERS=1  (default: enabled)
+// -DCB_USE_MEMORY_BARRIERS=0  (disabled)
 ```
 
 ### C11 Atomics
@@ -766,6 +797,7 @@ The circular buffer is designed for single-producer, single-consumer scenarios. 
 The following operations are not thread-safe and should not be called concurrently:
 - Multiple producers calling `cb_insert()` concurrently
 - Multiple consumers calling `cb_remove()` concurrently
+- Calling `cb_reset()` while any other operation on the buffer is running
 - Calling `cb_set_overwrite()` while other operations are in progress
 - Inserting with overwrite mode enabled while a consumer runs concurrently (the producer then also writes the consumer's index)
 - Statistics counters (`CB_ENABLE_STATISTICS`) under concurrent producer/consumer use (counts may be inaccurate; buffer data is unaffected)
@@ -790,14 +822,7 @@ The library provides configurable performance modes that trade safety for speed:
 | 2 | Minimal barriers, power-of-2 required | Single-thread, power-of-2 buffer | Limited |
 
 **Usage:**
-```c
-// Select performance mode before including cb.h
-#define CB_PERFORMANCE_MODE 0  // Balanced (default)
-#define CB_PERFORMANCE_MODE 1  // High Performance
-#define CB_PERFORMANCE_MODE 2  // Maximum Performance
-
-#include "cb.h"
-```
+Define `CB_PERFORMANCE_MODE` for the whole build (so both `cb.c` and callers see the same setting), for example `-DCB_PERFORMANCE_MODE=1`.
 
 **Mode 2 Requirements:**
 - Buffer size must be a power of 2 (enforced at runtime)
@@ -808,23 +833,13 @@ The library provides configurable performance modes that trade safety for speed:
 
 #### Power-of-2 Buffer Size
 
-Enabling power-of-2 size optimization uses bitmask instead of modulo:
-
-```c
-#define CB_SIZE_POWER_OF_2  // Use bitwise AND for power-of-2 sizes
-#include "cb.h"
-```
+Enabling power-of-2 size optimization uses a bitmask instead of modulo (define for the whole build, e.g. `-DCB_SIZE_POWER_OF_2`):
 
 When enabled, buffer size must be a power of 2 (e.g., 64, 128, 256).
 
 #### Bulk Operation Threshold
 
-Adjust the threshold for memcpy optimization:
-
-```c
-#define CB_MEMCPY_THRESHOLD 16  // Default is 8
-#include "cb.h"
-```
+Adjust the threshold for `memcpy` optimization across the build (e.g. `-DCB_MEMCPY_THRESHOLD=16`, default is `8`).
 
 ### Optimization Tips
 

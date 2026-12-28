@@ -9,7 +9,7 @@
      - Configurable platform-aware atomic index type (`CbAtomicIndex`).
      - Buffer operates with one writer and one reader without locks.
      - Platform-aware atomic index selection.
-     - Configurable item type via CB_ITEM_TYPE define.
+     - Configurable item type via CB_ITEM_TYPE define (set for the whole build).
      - Optional C11 atomics support when available.
 
      Performance Modes:
@@ -18,7 +18,7 @@
        - Mode 2 (Max Perf): Minimal barriers, requires CB_SIZE_POWER_OF_2
 
      Custom types:
-       - `CbItem`         : item type (default: uint8_t, configurable via CB_ITEM_TYPE)
+       - `CbItem`         : item type (default: uint8_t, define CB_ITEM_TYPE for whole build)
        - `CbIndex`        : platform-sized index type
        - `CbAtomicIndex`  : platform-safe atomic index (sig_atomic_t, LONG, etc.)
 
@@ -48,6 +48,9 @@
          update shared counters without synchronization, so counts may be inaccurate
          under concurrent use. They are a debugging aid and are disabled by default.
 
+    @warning cb_reset() is NOT concurrent-safe: call it only while no other operation
+         on the buffer is running.
+
     @note Requires compiler barriers for correct memory ordering in
          multi-threaded environments. Current implementation includes
          barriers for GCC-compatible compilers. For other compilers,
@@ -67,12 +70,13 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-    #if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L) && !defined(__STDC_NO_ATOMICS__)
-        #define CB_HAS_C11_ATOMICS 1
-        #include <stdatomic.h>
-    #else
-        #define CB_HAS_C11_ATOMICS 0
-    #endif
+/* Check for C11 atomics support */
+#if defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L) && !defined(__STDC_NO_ATOMICS__)
+    #define CB_HAS_C11_ATOMICS 1
+    #include <stdatomic.h>
+#else
+    #define CB_HAS_C11_ATOMICS 0
+#endif
 
 /* ======================== PERFORMANCE MODE CONFIGURATION ======================== */
 /* 
@@ -106,7 +110,9 @@
 extern "C" {
 #endif
 
-/* Configurable item type */
+/* Configurable item type.
+ * Must be defined for the whole build (e.g. -DCB_ITEM_TYPE=uint32_t) so that
+ * cb.c and all translation units including cb.h use the same item size. */
 #ifndef CB_ITEM_TYPE
     #define CB_ITEM_TYPE uint8_t
 #endif
@@ -127,6 +133,14 @@ typedef CB_WORD_INDEX_TYPE     CbIndex;
 typedef CB_ATOMIC_INDEX_TYPE   CbAtomicIndex;
 typedef CB_ITEM_TYPE           CbItem;
 
+/* Maximum index value representable by CbAtomicIndex (handles signed and unsigned types).
+ * Valid buffer indices are 0 .. size - 1, so bufferLength - 1 must not exceed this value. */
+#define CB_ATOMIC_INDEX_IS_UNSIGNED ((CbAtomicIndex)-1 > (CbAtomicIndex)0)
+#define CB_ATOMIC_INDEX_MAX \
+    (CB_ATOMIC_INDEX_IS_UNSIGNED \
+        ? (CbIndex)(CbAtomicIndex)-1 \
+        : ((((CbIndex)1 << (sizeof(CbAtomicIndex) * 8U - 2U)) - (CbIndex)1) * (CbIndex)2 + (CbIndex)1))
+
 /* Timeout value for non-blocking operations */
 #define CB_NO_WAIT 0
 
@@ -145,7 +159,8 @@ typedef enum {
     CB_ERROR_INVALID_COUNT,         // Invalid count parameter for bulk operations
     CB_ERROR_BUFFER_CORRUPTED,      // Buffer integrity check failed
     CB_ERROR_TIMEOUT,               // Operation timed out
-    CB_ERROR_INVALID_PARAMETER      // Invalid parameter value
+    CB_ERROR_INVALID_PARAMETER,     // Invalid parameter value
+    CB_ERROR_NOT_SUPPORTED          // Operation not supported (e.g. timeout without sleep function)
 } cb_result_t;
 
 /* Error context information */
@@ -180,25 +195,11 @@ typedef struct {
                    "_Atomic(uint8_t) must match uint8_t layout (C/C++ ABI)");
 #endif
 
-/* Power-of-2 buffer size validation - mode 2 requires it */
-#if CB_PERFORMANCE_MODE >= 2
-    #ifndef CB_SIZE_POWER_OF_2
-        #define CB_SIZE_POWER_OF_2
-    #endif
-    #define CB_MODE_2_POWER_OF_2_CHECK(size) do { \
-        if ((size) != 0 && ((size) & ((size) - 1)) != 0) { \
-            return CB_ERROR_INVALID_SIZE; \
-        } \
-    } while(0)
-#else
-    #define CB_MODE_2_POWER_OF_2_CHECK(size) ((void)0)
-#endif
-
 /* Buffer structure.
  * Deliberately NOT packed: the atomic indices must keep their natural alignment
- * to stay lock-free/atomic on all targets. (The old "pxq" corruption that packing
- * was meant to address was caused by a 4-byte access to the 1-byte overwrite flag,
- * which is fixed in cb.c.) */
+ * to stay lock-free/atomic on all targets. (The overwrite flag corruption that
+ * packing was meant to address was caused by a 4-byte access to the 1-byte
+ * overwrite flag, which is fixed in cb.c.) */
 typedef struct
 {
     CbItem *buf;
@@ -223,12 +224,8 @@ typedef struct
 void cb_init(cb *const cb_ptr, CbItem bufferStorage[], CbIndex bufferLength);
 cb_result_t cb_init_ex(cb *const cb_ptr, CbItem bufferStorage[], CbIndex bufferLength);
 
-/* Buffer management */
+/* Buffer management (call only while no other operation on cb_ptr is running) */
 void cb_reset(cb *const cb_ptr);
-
-/* Utility macros for common operations */
-#define cb_is_full(cb_ptr)   ((cb_freeSpace(cb_ptr) == 0))
-#define cb_is_empty(cb_ptr)  ((cb_dataSize(cb_ptr) == 0))
 
 /* State */
 CbIndex cb_freeSpace(cb *const cb_ptr);
@@ -249,6 +246,11 @@ bool cb_peek(const cb *cb_ptr, CbIndex offset, CbItem *itemOut);
 cb_result_t cb_insert_ex(cb *const cb_ptr, CbItem const item);
 cb_result_t cb_remove_ex(cb *const cb_ptr, CbItem *itemOut);
 cb_result_t cb_peek_ex(const cb *cb_ptr, CbIndex offset, CbItem *itemOut);
+
+/* Custom millisecond sleep callback for timeout operations on bare-metal / RTOS targets */
+typedef void (*cb_sleep_fn_t)(uint32_t ms);
+void cb_set_sleep_fn(cb_sleep_fn_t fn);
+cb_sleep_fn_t cb_get_sleep_fn(void);
 
 /* Timeout operations */
 bool cb_insert_timeout(cb *const cb_ptr, CbItem const item, uint32_t timeout_ms);

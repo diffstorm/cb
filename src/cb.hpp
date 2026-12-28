@@ -41,6 +41,8 @@ template<typename T, std::size_t N>
 class CircularBuffer {
 public:
     static_assert(N > 0, "Buffer size must be greater than 0");
+    static_assert((N - 1) <= static_cast<std::size_t>(CB_ATOMIC_INDEX_MAX),
+                  "Buffer size exceeds CbAtomicIndex capacity");
     static_assert(std::is_same<T, CbItem>::value,
                   "T must match CbItem (set CB_ITEM_TYPE when building the C library)");
     
@@ -163,6 +165,7 @@ public:
     
     /**
      * @brief Clear the buffer (reset indices)
+     * @note Not concurrent-safe: call only while no other operation on the buffer is running
      */
     void clear() noexcept {
         cb_reset(&cb_);

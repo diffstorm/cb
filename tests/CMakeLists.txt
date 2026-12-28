@@ -38,3 +38,28 @@ foreach(t ${CB_TESTS})
     target_link_libraries(${t} PRIVATE cb ${CB_GTEST_LIBS})
     add_test(NAME ${t} COMMAND ${t})
 endforeach()
+
+# Standalone builds testing narrow atomic index types (ATmega 8-bit, Cortex-M0/M0+/M23 16-bit)
+# and build-wide CB_ITEM_TYPE=uint32_t across both cb.c and test translation units.
+set(CB_LIB_SOURCES
+    ${CMAKE_SOURCE_DIR}/src/cb.c
+    ${CMAKE_SOURCE_DIR}/src/cb_pool.c
+)
+
+add_executable(test_index_8bit test_narrow_index.cpp ${CB_LIB_SOURCES})
+target_include_directories(test_index_8bit PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_compile_definitions(test_index_8bit PRIVATE CB_ATOMIC_INDEX_TYPE=uint8_t)
+target_link_libraries(test_index_8bit PRIVATE ${CB_GTEST_LIBS})
+add_test(NAME test_index_8bit COMMAND test_index_8bit)
+
+add_executable(test_index_16bit test_narrow_index.cpp ${CB_LIB_SOURCES})
+target_include_directories(test_index_16bit PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_compile_definitions(test_index_16bit PRIVATE CB_ATOMIC_INDEX_TYPE=uint16_t)
+target_link_libraries(test_index_16bit PRIVATE ${CB_GTEST_LIBS})
+add_test(NAME test_index_16bit COMMAND test_index_16bit)
+
+add_executable(test_item_type_u32 test_item_type.cpp ${CB_LIB_SOURCES})
+target_include_directories(test_item_type_u32 PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_compile_definitions(test_item_type_u32 PRIVATE CB_ITEM_TYPE=uint32_t)
+target_link_libraries(test_item_type_u32 PRIVATE ${CB_GTEST_LIBS})
+add_test(NAME test_item_type_u32 COMMAND test_item_type_u32)

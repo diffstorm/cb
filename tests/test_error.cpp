@@ -32,6 +32,15 @@ TEST_F(EnhancedErrorTest, EnhancedInitialization) {
     
     // Zero size
     EXPECT_EQ(cb_init_ex(&test_buffer, storage, 0), CB_ERROR_INVALID_SIZE);
+
+    // Oversized buffer exceeding signed/narrow CbAtomicIndex capacity (when applicable)
+    const CbIndex max_idx = CB_ATOMIC_INDEX_MAX;
+    if (max_idx < (CbIndex)-1) {
+        EXPECT_EQ(cb_init_ex(&test_buffer, storage, max_idx + (CbIndex)2),
+                  CB_ERROR_INVALID_SIZE);
+        EXPECT_EQ(test_buffer.size, (CbIndex)0);
+        EXPECT_FALSE(cb_insert(&test_buffer, 1));
+    }
 }
 
 // Test enhanced insert operations
@@ -210,6 +219,7 @@ TEST_F(EnhancedErrorTest, ErrorStringFunction) {
     EXPECT_STREQ(cb_error_string(CB_ERROR_BUFFER_CORRUPTED), "Buffer integrity check failed");
     EXPECT_STREQ(cb_error_string(CB_ERROR_TIMEOUT), "Operation timed out");
     EXPECT_STREQ(cb_error_string(CB_ERROR_INVALID_PARAMETER), "Invalid parameter value");
+    EXPECT_STREQ(cb_error_string(CB_ERROR_NOT_SUPPORTED), "Operation not supported");
     EXPECT_STREQ(cb_error_string((cb_result_t)999), "Unknown error");
 }
 

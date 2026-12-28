@@ -64,7 +64,7 @@
 
 #elif defined(__ARM_ARCH_7M__) || defined(__ARM_ARCH_7EM__) || \
       defined(__ARM_ARCH_8M_MAIN__)
-    /* Cortex-M4/M7/M33/M33: Atomic 32-bit */
+    /* Cortex-M3/M4/M7/M33: Atomic 32-bit */
     #define CB_ATOMIC_INDEX_TYPE uint32_t
 
 #elif defined(__ARM_ARCH_6M__) || defined(__ARM_ARCH_8M_BASE__)

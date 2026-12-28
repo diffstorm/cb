@@ -46,11 +46,23 @@
     @license MIT License
 */
 
+#if (defined(__unix__) || defined(__linux__) || defined(__gnu_linux__) || defined(__QNX__)) && \
+    !defined(_POSIX_C_SOURCE) && !defined(_GNU_SOURCE) && !defined(_DEFAULT_SOURCE)
+    #define _POSIX_C_SOURCE 199309L
+#endif
+
 #include "cb.h"
 #include <string.h>  // For memset, memcpy
-#include <time.h>    // For timespec_get in timeout functions
 #if defined(_WIN32) || defined(_WIN64)
     #include <windows.h>  // For Sleep() (not pulled in by cb.h when C11 atomics are used)
+#elif defined(__APPLE__) || defined(__unix__) || defined(__linux__) || defined(__gnu_linux__) || \
+      defined(__QNX__) || defined(__VXWORKS__)
+    #include <time.h>     // For nanosleep()
+#elif (defined(CONFIG_ZEPHYR) || defined(__ZEPHYR__)) && defined(__has_include)
+    #if __has_include(<zephyr/kernel.h>)
+        #include <zephyr/kernel.h>
+        #define CB_HAS_ZEPHYR_SLEEP 1
+    #endif
 #endif
 
 /* ======================== PERFORMANCE MODE IMPLEMENTATION ======================== */
@@ -114,8 +126,8 @@
     #define CB_ATOMIC_LOAD_OUT(cb_ptr) CB_PERF_ATOMIC_LOAD(&(cb_ptr)->out)
     #define CB_ATOMIC_LOAD_OW(cb_ptr)  (*(volatile uint8_t*)&(cb_ptr)->overwrite)
     
-    #define CB_ATOMIC_STORE_IN(cb_ptr, val)  CB_PERF_ATOMIC_STORE(&(cb_ptr)->in, (val))
-    #define CB_ATOMIC_STORE_OUT(cb_ptr, val) CB_PERF_ATOMIC_STORE(&(cb_ptr)->out, (val))
+    #define CB_ATOMIC_STORE_IN(cb_ptr, val)  CB_PERF_ATOMIC_STORE(&(cb_ptr)->in, (CbAtomicIndex)(val))
+    #define CB_ATOMIC_STORE_OUT(cb_ptr, val) CB_PERF_ATOMIC_STORE(&(cb_ptr)->out, (CbAtomicIndex)(val))
     #define CB_ATOMIC_STORE_OW(cb_ptr, val)  ((void)(*(volatile uint8_t*)&(cb_ptr)->overwrite = (uint8_t)(val)))
 #endif
 
@@ -201,6 +213,18 @@ static void cb_update_stats(cb *const cb_ptr, CbIndex data_size, bool is_insert,
 
 #endif /* CB_ENABLE_STATISTICS */
 
+static bool cb_size_exceeds_atomic_index(CbIndex length) {
+    /* Valid stored indices are 0 .. length - 1, which must fit in CbAtomicIndex.
+     * Comparing max_idx against max_word first avoids -Wtype-limits when both types
+     * have the same unsigned range and prevents max_idx + 1 from wrapping. */
+    const CbIndex max_idx  = CB_ATOMIC_INDEX_MAX;
+    const CbIndex max_word = (CbIndex)-1;
+    if (max_idx >= max_word) {
+        return false;
+    }
+    return length > (max_idx + (CbIndex)1);
+}
+
 void cb_init(cb *const cb_ptr, CbItem bufferStorage[], CbIndex bufferLength) {
     cb_init_ex(cb_ptr, bufferStorage, bufferLength);
 }
@@ -210,54 +234,43 @@ cb_result_t cb_init_ex(cb *const cb_ptr, CbItem bufferStorage[], CbIndex bufferL
         return CB_ERROR_NULL_POINTER;
     }
     
-    if (!bufferStorage) {
-        CB_SET_ERROR(cb_ptr, CB_ERROR_NULL_POINTER, __func__, "bufferStorage", __LINE__);
-        return CB_ERROR_NULL_POINTER;
-    }
-    
-    /* Initialize error information */
+    /* Initialize all fields to a safe empty state first so callers that ignore
+     * the return value (or call cb_init) cannot use an uninitialized structure. */
+    cb_ptr->buf = NULL;
+    cb_ptr->size = 0;
+    CB_ATOMIC_STORE_IN(cb_ptr, 0);
+    CB_ATOMIC_STORE_OUT(cb_ptr, 0);
+    CB_ATOMIC_STORE_OW(cb_ptr, 0);
     cb_ptr->last_error.code = CB_SUCCESS;
     cb_ptr->last_error.function = NULL;
     cb_ptr->last_error.parameter = NULL;
     cb_ptr->last_error.line = 0;
     
-    /* Register for statistics */
-    cb_find_or_register_buffer(cb_ptr);
+    if (!bufferStorage) {
+        CB_SET_ERROR(cb_ptr, CB_ERROR_NULL_POINTER, __func__, "bufferStorage", __LINE__);
+        return CB_ERROR_NULL_POINTER;
+    }
     
-    /* Mode 2 requires power-of-2 buffer size - validate at runtime */
-    CB_MODE_2_POWER_OF_2_CHECK(bufferLength);
-    
-    if (bufferLength == 0) {
-        /* Initialize all fields even for zero-size buffer */
+    if (bufferLength == 0 || cb_size_exceeds_atomic_index(bufferLength)) {
         cb_ptr->buf = bufferStorage;
-        cb_ptr->size = 0;
-        
-        #if CB_HAS_C11_ATOMICS
-            atomic_store_explicit(&cb_ptr->in, 0, memory_order_relaxed);
-            atomic_store_explicit(&cb_ptr->out, 0, memory_order_relaxed);
-            atomic_store_explicit(&cb_ptr->overwrite, 0, memory_order_relaxed);
-        #else
-            CB_ATOMIC_STORE(&cb_ptr->in, 0);
-            CB_ATOMIC_STORE(&cb_ptr->out, 0);
-            cb_ptr->overwrite = 0;  /* Direct 8-bit store */
-        #endif
-        
         CB_SET_ERROR(cb_ptr, CB_ERROR_INVALID_SIZE, __func__, "bufferLength", __LINE__);
         return CB_ERROR_INVALID_SIZE;
     }
+
+#ifdef CB_SIZE_POWER_OF_2
+    /* Bitmask modulo requires power-of-2 buffer size - validate at runtime */
+    if ((bufferLength & (bufferLength - (CbIndex)1)) != 0) {
+        cb_ptr->buf = bufferStorage;
+        CB_SET_ERROR(cb_ptr, CB_ERROR_INVALID_SIZE, __func__, "bufferLength", __LINE__);
+        return CB_ERROR_INVALID_SIZE;
+    }
+#endif
+    
+    /* Register for statistics */
+    cb_find_or_register_buffer(cb_ptr);
     
     cb_ptr->buf = bufferStorage;
     cb_ptr->size = bufferLength;
-    
-    #if CB_HAS_C11_ATOMICS
-        atomic_store_explicit(&cb_ptr->in, 0, memory_order_relaxed);
-        atomic_store_explicit(&cb_ptr->out, 0, memory_order_relaxed);
-        atomic_store_explicit(&cb_ptr->overwrite, 0, memory_order_relaxed);
-    #else
-        CB_ATOMIC_STORE(&cb_ptr->in, 0);
-        CB_ATOMIC_STORE(&cb_ptr->out, 0);
-        cb_ptr->overwrite = 0;  /* Direct 8-bit store */
-    #endif
     
     return CB_SUCCESS;
 }
@@ -267,9 +280,9 @@ void cb_reset(cb *const cb_ptr) {
         return;
     }
     
-    /* Disable interrupts during reset to prevent corruption from concurrent access */
-    CB_ATOMIC_STORE(&cb_ptr->in, 0);
-    CB_ATOMIC_STORE(&cb_ptr->out, 0);
+    /* Not concurrent-safe: call only while no other operation on cb_ptr is running */
+    CB_ATOMIC_STORE_IN(cb_ptr, 0);
+    CB_ATOMIC_STORE_OUT(cb_ptr, 0);
     
     cb_clear_error(cb_ptr);
 }
@@ -520,7 +533,8 @@ cb_result_t cb_peek_ex(const cb *cb_ptr, CbIndex offset, CbItem *itemOut) {
         return CB_ERROR_INVALID_OFFSET;
     }
     
-    CbIndex pos = CB_PERF_MODULO(cb_ptr, current_out + offset);
+    CbIndex tail = cb_ptr->size - current_out;
+    CbIndex pos = (offset < tail) ? (current_out + offset) : (offset - tail);
     *itemOut = cb_ptr->buf[pos];
     return CB_SUCCESS;
 }
@@ -575,22 +589,24 @@ cb_result_t cb_insert_bulk_ex(cb *cb_ptr, const CbItem *items, CbIndex count, Cb
         }
         
         if (free_space >= count) {
-            /* Fast path: enough space, copy data */
-            CbIndex write_end = current_in + count;
+            /* Fast path: enough space, copy data without index addition overflow */
+            CbIndex tail = cb_ptr->size - current_in;
+            CbIndex next_in;
             
-            if (write_end <= cb_ptr->size) {
+            if (count <= tail) {
                 /* Single contiguous copy */
                 memcpy(&cb_ptr->buf[current_in], items, count * sizeof(CbItem));
+                next_in = (count == tail) ? 0 : (current_in + count);
             } else {
                 /* Wrap-around copy */
-                CbIndex first_chunk = cb_ptr->size - current_in;
-                memcpy(&cb_ptr->buf[current_in], items, first_chunk * sizeof(CbItem));
-                memcpy(&cb_ptr->buf[0], &items[first_chunk], (count - first_chunk) * sizeof(CbItem));
+                memcpy(&cb_ptr->buf[current_in], items, tail * sizeof(CbItem));
+                memcpy(&cb_ptr->buf[0], &items[tail], (count - tail) * sizeof(CbItem));
+                next_in = count - tail;
             }
             
             /* Update index atomically */
             CB_PERF_MEMORY_BARRIER();
-            CB_ATOMIC_STORE_IN(cb_ptr, CB_PERF_MODULO(cb_ptr, current_in + count));
+            CB_ATOMIC_STORE_IN(cb_ptr, next_in);
             
             #if defined(CB_ENABLE_STATISTICS) && CB_ENABLE_STATISTICS
             cb_update_stats_n(cb_ptr, cb_dataSize(cb_ptr), true, true, count);
@@ -671,22 +687,24 @@ cb_result_t cb_remove_bulk_ex(cb *cb_ptr, CbItem *items, CbIndex count, CbIndex 
         }
         
         if (data_size >= count) {
-            /* Fast path: enough data, copy items */
-            CbIndex read_end = current_out + count;
+            /* Fast path: enough data, copy items without index addition overflow */
+            CbIndex tail = cb_ptr->size - current_out;
+            CbIndex next_out;
             
-            if (read_end <= cb_ptr->size) {
+            if (count <= tail) {
                 /* Single contiguous copy */
                 memcpy(items, &cb_ptr->buf[current_out], count * sizeof(CbItem));
+                next_out = (count == tail) ? 0 : (current_out + count);
             } else {
                 /* Wrap-around copy */
-                CbIndex first_chunk = cb_ptr->size - current_out;
-                memcpy(items, &cb_ptr->buf[current_out], first_chunk * sizeof(CbItem));
-                memcpy(&items[first_chunk], &cb_ptr->buf[0], (count - first_chunk) * sizeof(CbItem));
+                memcpy(items, &cb_ptr->buf[current_out], tail * sizeof(CbItem));
+                memcpy(&items[tail], &cb_ptr->buf[0], (count - tail) * sizeof(CbItem));
+                next_out = count - tail;
             }
             
             /* Update index atomically */
             CB_PERF_MEMORY_BARRIER();
-            CB_ATOMIC_STORE_OUT(cb_ptr, CB_PERF_MODULO(cb_ptr, current_out + count));
+            CB_ATOMIC_STORE_OUT(cb_ptr, next_out);
             
             #if defined(CB_ENABLE_STATISTICS) && CB_ENABLE_STATISTICS
             cb_update_stats_n(cb_ptr, cb_dataSize(cb_ptr), false, true, count);
@@ -776,32 +794,65 @@ const char* cb_error_string(cb_result_t error) {
             return "Operation timed out";
         case CB_ERROR_INVALID_PARAMETER:
             return "Invalid parameter value";
+        case CB_ERROR_NOT_SUPPORTED:
+            return "Operation not supported";
         default:
             return "Unknown error";
     }
 }
 
-/* Sleep for a short duration in milliseconds - platform-specific implementation */
-static void cb_sleep_ms(unsigned long ms) {
-#if defined(_WIN32) || defined(_WIN64)
-    /* Windows: use Sleep() */
+/* Millisecond sleep backend for timeout operations.
+ * Built-in backends exist for CB_SLEEP_MS, Windows, POSIX, and Zephyr; on bare-metal
+ * targets without an OS, the application must supply CB_SLEEP_MS or cb_set_sleep_fn().
+ * Without a sleep function, non-zero timeout waits fail with CB_ERROR_NOT_SUPPORTED
+ * instead of spinning through a no-op loop and returning at once. */
+#if defined(CB_SLEEP_MS)
+static void cb_platform_sleep_ms(uint32_t ms) {
+    CB_SLEEP_MS(ms);
+}
+#define CB_HAS_PLATFORM_SLEEP 1
+#elif defined(_WIN32) || defined(_WIN64)
+static void cb_platform_sleep_ms(uint32_t ms) {
     Sleep((DWORD)ms);
-#elif defined(__APPLE__) || defined(__unix__)
-    /* POSIX systems: use nanosleep */
+}
+#define CB_HAS_PLATFORM_SLEEP 1
+#elif defined(__APPLE__) || defined(__unix__) || defined(__linux__) || defined(__gnu_linux__) || \
+      defined(__QNX__) || defined(__VXWORKS__)
+static void cb_platform_sleep_ms(uint32_t ms) {
     struct timespec ts;
-    ts.tv_sec = ms / 1000;
-    ts.tv_nsec = (ms % 1000) * 1000000;
+    ts.tv_sec = (time_t)(ms / 1000U);
+    ts.tv_nsec = (long)((ms % 1000U) * 1000000UL);
     nanosleep(&ts, NULL);
+}
+#define CB_HAS_PLATFORM_SLEEP 1
+#elif defined(CB_HAS_ZEPHYR_SLEEP)
+static void cb_platform_sleep_ms(uint32_t ms) {
+    k_msleep((int32_t)ms);
+}
+#define CB_HAS_PLATFORM_SLEEP 1
 #else
-    /* Fallback: no-op for unknown platforms */
-    (void)ms;
+#define CB_HAS_PLATFORM_SLEEP 0
 #endif
+
+#if CB_HAS_PLATFORM_SLEEP
+static cb_sleep_fn_t cb_active_sleep_fn = cb_platform_sleep_ms;
+#else
+static cb_sleep_fn_t cb_active_sleep_fn = NULL;
+#endif
+
+void cb_set_sleep_fn(cb_sleep_fn_t fn) {
+    cb_active_sleep_fn = fn;
+}
+
+cb_sleep_fn_t cb_get_sleep_fn(void) {
+    return cb_active_sleep_fn;
 }
 
 bool cb_insert_timeout(cb *const cb_ptr, CbItem const item, uint32_t timeout_ms) {
     cb_result_t result;
     uint32_t elapsed_ms = 0;
     const uint32_t sleep_interval_ms = 1; /* 1ms sleep interval */
+    cb_sleep_fn_t sleep_fn;
     
     /* Try immediate insert first */
     result = cb_insert_ex(cb_ptr, item);
@@ -814,9 +865,15 @@ bool cb_insert_timeout(cb *const cb_ptr, CbItem const item, uint32_t timeout_ms)
         return false;
     }
     
+    sleep_fn = cb_active_sleep_fn;
+    if (!sleep_fn) {
+        CB_SET_ERROR(cb_ptr, CB_ERROR_NOT_SUPPORTED, __func__, "timeout_ms", __LINE__);
+        return false;
+    }
+    
     /* Keep trying until timeout */
     while (elapsed_ms < timeout_ms) {
-        cb_sleep_ms(sleep_interval_ms);
+        sleep_fn(sleep_interval_ms);
         elapsed_ms += sleep_interval_ms;
         
         result = cb_insert_ex(cb_ptr, item);
@@ -838,6 +895,7 @@ bool cb_remove_timeout(cb *const cb_ptr, CbItem *itemOut, uint32_t timeout_ms) {
     cb_result_t result;
     uint32_t elapsed_ms = 0;
     const uint32_t sleep_interval_ms = 1; /* 1ms sleep interval */
+    cb_sleep_fn_t sleep_fn;
     
     /* Try immediate remove first */
     result = cb_remove_ex(cb_ptr, itemOut);
@@ -850,9 +908,15 @@ bool cb_remove_timeout(cb *const cb_ptr, CbItem *itemOut, uint32_t timeout_ms) {
         return false;
     }
     
+    sleep_fn = cb_active_sleep_fn;
+    if (!sleep_fn) {
+        CB_SET_ERROR(cb_ptr, CB_ERROR_NOT_SUPPORTED, __func__, "timeout_ms", __LINE__);
+        return false;
+    }
+    
     /* Keep trying until timeout */
     while (elapsed_ms < timeout_ms) {
-        cb_sleep_ms(sleep_interval_ms);
+        sleep_fn(sleep_interval_ms);
         elapsed_ms += sleep_interval_ms;
         
         result = cb_remove_ex(cb_ptr, itemOut);
@@ -874,6 +938,7 @@ cb_result_t cb_insert_timeout_ex(cb *const cb_ptr, CbItem const item, uint32_t t
     cb_result_t result;
     uint32_t elapsed_ms = 0;
     const uint32_t sleep_interval_ms = 1; /* 1ms sleep interval */
+    cb_sleep_fn_t sleep_fn;
     
     /* Validate parameters */
     if (!cb_ptr) {
@@ -886,9 +951,15 @@ cb_result_t cb_insert_timeout_ex(cb *const cb_ptr, CbItem const item, uint32_t t
         return result;
     }
     
+    sleep_fn = cb_active_sleep_fn;
+    if (!sleep_fn) {
+        CB_SET_ERROR(cb_ptr, CB_ERROR_NOT_SUPPORTED, __func__, "timeout_ms", __LINE__);
+        return CB_ERROR_NOT_SUPPORTED;
+    }
+    
     /* Keep trying until timeout */
     while (elapsed_ms < timeout_ms) {
-        cb_sleep_ms(sleep_interval_ms);
+        sleep_fn(sleep_interval_ms);
         elapsed_ms += sleep_interval_ms;
         
         result = cb_insert_ex(cb_ptr, item);
@@ -906,6 +977,7 @@ cb_result_t cb_remove_timeout_ex(cb *const cb_ptr, CbItem *itemOut, uint32_t tim
     cb_result_t result;
     uint32_t elapsed_ms = 0;
     const uint32_t sleep_interval_ms = 1; /* 1ms sleep interval */
+    cb_sleep_fn_t sleep_fn;
     
     /* Validate parameters */
     if (!cb_ptr) {
@@ -923,9 +995,15 @@ cb_result_t cb_remove_timeout_ex(cb *const cb_ptr, CbItem *itemOut, uint32_t tim
         return result;
     }
     
+    sleep_fn = cb_active_sleep_fn;
+    if (!sleep_fn) {
+        CB_SET_ERROR(cb_ptr, CB_ERROR_NOT_SUPPORTED, __func__, "timeout_ms", __LINE__);
+        return CB_ERROR_NOT_SUPPORTED;
+    }
+    
     /* Keep trying until timeout */
     while (elapsed_ms < timeout_ms) {
-        cb_sleep_ms(sleep_interval_ms);
+        sleep_fn(sleep_interval_ms);
         elapsed_ms += sleep_interval_ms;
         
         result = cb_remove_ex(cb_ptr, itemOut);

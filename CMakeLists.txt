@@ -16,6 +16,7 @@ endif()
 # Statistics are a debugging aid and are NOT thread-safe (producer and consumer
 # update shared counters without synchronization), so they are off by default.
 option(CB_ENABLE_STATISTICS "Enable statistics tracking in circular buffer (not thread-safe)" OFF)
+set(CB_ITEM_TYPE "" CACHE STRING "Custom buffer item type for the whole build (default: uint8_t)")
 
 # Add compile definitions based on options
 if(CB_ENABLE_STATISTICS)
@@ -45,6 +46,10 @@ target_include_directories(cb
     PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
+
+if(CB_ITEM_TYPE)
+    target_compile_definitions(cb PUBLIC CB_ITEM_TYPE=${CB_ITEM_TYPE})
+endif()
 
 # Demo programs
 add_executable(demo_bulk demo/demo_bulk.c)

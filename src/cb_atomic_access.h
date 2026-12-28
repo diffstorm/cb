@@ -46,15 +46,23 @@
         #define CB_ATOMIC_LOAD(ptr) (*(ptr))
         #define CB_ATOMIC_STORE(ptr, val) (*(ptr) = (val))
     #elif defined(_M_ARM) || defined(_M_ARM64)
-        /* Pick the access width from the object size (index may be 32- or 64-bit) */
+        /* Pick the access width from the object size (index may be 8-, 16-, 32-, or 64-bit) */
         #define CB_ATOMIC_LOAD(ptr) \
             ((sizeof(*(ptr)) == 8) \
                 ? (uint64_t)__iso_volatile_load64((volatile const __int64*)(ptr)) \
-                : (uint64_t)(uint32_t)__iso_volatile_load32((volatile const __int32*)(ptr)))
+                : (sizeof(*(ptr)) == 4) \
+                    ? (uint64_t)(uint32_t)__iso_volatile_load32((volatile const __int32*)(ptr)) \
+                    : (sizeof(*(ptr)) == 2) \
+                        ? (uint64_t)(uint16_t)__iso_volatile_load16((volatile const __int16*)(ptr)) \
+                        : (uint64_t)(uint8_t)__iso_volatile_load8((volatile const __int8*)(ptr)))
         #define CB_ATOMIC_STORE(ptr, val) \
             ((sizeof(*(ptr)) == 8) \
                 ? __iso_volatile_store64((volatile __int64*)(ptr), (__int64)(val)) \
-                : __iso_volatile_store32((volatile __int32*)(ptr), (__int32)(val)))
+                : (sizeof(*(ptr)) == 4) \
+                    ? __iso_volatile_store32((volatile __int32*)(ptr), (__int32)(val)) \
+                    : (sizeof(*(ptr)) == 2) \
+                        ? __iso_volatile_store16((volatile __int16*)(ptr), (__int16)(val)) \
+                        : __iso_volatile_store8((volatile __int8*)(ptr), (__int8)(val)))
     #else
         #define CB_ATOMIC_LOAD(ptr) (*(ptr))
         #define CB_ATOMIC_STORE(ptr, val) (*(ptr) = (val))
@@ -67,9 +75,9 @@
         #define CB_ATOMIC_LOAD(ptr) __iar_Atom_load_n((ptr), __ATOMIC_RELAXED)
         #define CB_ATOMIC_STORE(ptr, val) __iar_Atom_store_n((ptr), (val), __ATOMIC_RELAXED)
     #else
-        /* Fallback to basic volatile */
-        #define CB_ATOMIC_LOAD(ptr) (*(volatile uintptr_t*)(ptr))
-        #define CB_ATOMIC_STORE(ptr, val) (*(volatile uintptr_t*)(ptr) = (val))
+        /* Fallback to volatile access preserving the pointed-to object's width */
+        #define CB_ATOMIC_LOAD(ptr) (*(ptr))
+        #define CB_ATOMIC_STORE(ptr, val) ((void)(*(ptr) = (val)))
     #endif
 
 /* ====================== RTOS-Specific Atomics ======================== */
@@ -136,9 +144,9 @@
 
 /* ====================== Fallback Implementations ====================== */
 #if !defined(CB_ATOMIC_LOAD) || !defined(CB_ATOMIC_STORE)
-    /* Generic fallback - use volatile with explicit type */
-    #define CB_ATOMIC_LOAD(ptr) (*(volatile uintptr_t*)(ptr))
-    #define CB_ATOMIC_STORE(ptr, val) (*(volatile uintptr_t*)(ptr) = (val))
+    /* Generic fallback - preserve the pointed-to volatile field's exact width */
+    #define CB_ATOMIC_LOAD(ptr) (*(ptr))
+    #define CB_ATOMIC_STORE(ptr, val) ((void)(*(ptr) = (val)))
     
     #if !defined(__cplusplus)
         #warning "Using volatile fallback for atomic operations - verify platform atomicity"

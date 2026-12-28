@@ -209,6 +209,7 @@ The circular buffer is designed for single-producer, single-consumer scenarios:
 - Both can happen concurrently without locks
 
 Exceptions:
+- **`cb_reset()`** is not concurrent-safe: call it only while no other operation on the buffer is running.
 - **Overwrite mode** is not safe with a concurrent consumer: when full, the producer advances the consumer's index. Use it only when producer and consumer run in the same thread/context, or lock both sides.
 - **Statistics** (`CB_ENABLE_STATISTICS`, off by default) are not thread-safe; counts may be inaccurate under concurrent use.
 
@@ -216,11 +217,12 @@ For detailed thread safety guidelines and limitations, see the [Thread Safety Co
 
 ## Configuration Options
 
-The library provides several configuration options:
+Compile-time options affect `cb.c` as well as `cb.h`, so define them **for the whole build** (via CMake options or compiler `-D` flags):
 
-- **Memory Barriers**: Enable/disable with `#define CB_USE_MEMORY_BARRIERS`
-- **Overwrite Mode**: Control with `cb_set_overwrite()` function
-- **Item Type**: Customize with `#define CB_ITEM_TYPE`
+- **Item Type**: Customize with `-DCB_ITEM_TYPE=<type>` for the whole build (default `uint8_t`)
+- **Memory Barriers**: Enable/disable with `-DCB_USE_MEMORY_BARRIERS=0` or `1`
+- **Overwrite Mode**: Control at runtime with `cb_set_overwrite()`
+- **Timeout Sleep Hook (Bare-Metal / RTOS)**: Register a millisecond delay with `cb_set_sleep_fn()` or `-DCB_SLEEP_MS=<fn>`
 - **Statistics**: CMake option `CB_ENABLE_STATISTICS` (default `OFF`, not thread-safe)
 
 See the [API Reference](API_REFERENCE.md) for detailed configuration information.
@@ -254,10 +256,7 @@ The library provides configurable performance modes:
 | 2 | None | Single-thread, power-of-2 | Limited |
 
 **Usage:**
-```c
-#define CB_PERFORMANCE_MODE 1  // Select before including cb.h
-#include "cb.h"
-```
+Pass `-DCB_PERFORMANCE_MODE=1` for the whole build so `cb.c` and all callers use the same mode.
 
 For details, see the [Performance Considerations](API_REFERENCE.md#performance-considerations) section in the API Reference.
 
