@@ -14,7 +14,7 @@ jobs:
         build_type: [Debug, Release]
     steps:
     - name: Checkout code
-      uses: actions/checkout@v3
+      uses: actions/checkout@v6
 
     - name: Install dependencies
       run: |
@@ -49,7 +49,7 @@ jobs:
         build_type: [Debug, Release]
     steps:
     - name: Checkout code
-      uses: actions/checkout@v3
+      uses: actions/checkout@v6
 
     - name: Install dependencies
       run: |
@@ -79,33 +79,32 @@ jobs:
 
   macos-clang:
     runs-on: macos-latest
-    strategy:
-      matrix:
-        build_type: [Debug, Release]
     steps:
     - name: Checkout code
-      uses: actions/checkout@v3
+      uses: actions/checkout@v6
 
     - name: Install dependencies
-      run: brew install cmake googletest
-
-    - name: Configure CMake
-      run: cmake -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DCB_BUILD_TESTS=ON -DCB_ENABLE_STATISTICS=ON
-
-    - name: Build
-      run: cmake --build build --config ${{ matrix.build_type }} --parallel 4
-
-    - name: Run tests
-      working-directory: ./build
-      run: ctest --output-on-failure
-
-    - name: Run demos
-      working-directory: ./build
+      env:
+        HOMEBREW_NO_AUTO_UPDATE: 1
       run: |
-        ./demo
-        ./demo_mutex
-        ./demo_bulk
-        ./demo_overwrite
-        ./demo_enhanced
-        ./demo_stats
-        ./demo_timeout
+        command -v cmake >/dev/null 2>&1 || brew install cmake
+        brew install googletest
+
+    - name: Build and test (Debug & Release)
+      run: |
+        for build_type in Debug Release; do
+          dir="build-${build_type}"
+          cmake -B "${dir}" -DCMAKE_BUILD_TYPE="${build_type}" -DCB_BUILD_TESTS=ON -DCB_ENABLE_STATISTICS=ON
+          cmake --build "${dir}" --config "${build_type}" --parallel 4
+          ctest --test-dir "${dir}" --output-on-failure
+          (
+            cd "${dir}"
+            ./demo
+            ./demo_mutex
+            ./demo_bulk
+            ./demo_overwrite
+            ./demo_enhanced
+            ./demo_stats
+            ./demo_timeout
+          )
+        done
