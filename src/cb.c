@@ -59,7 +59,9 @@
       defined(__QNX__) || defined(__VXWORKS__)
     #include <time.h>     // For nanosleep()
 #elif (defined(CONFIG_ZEPHYR) || defined(__ZEPHYR__)) && defined(__has_include)
-    #if __has_include(<zephyr/kernel.h>)
+    /* Only include <zephyr/kernel.h> in a configured Zephyr build where generated
+     * syscall headers exist; raw Zephyr header trees without a build lack them. */
+    #if __has_include(<zephyr/kernel.h>) && __has_include(<zephyr/syscalls/kernel.h>)
         #include <zephyr/kernel.h>
         #define CB_HAS_ZEPHYR_SLEEP 1
     #endif

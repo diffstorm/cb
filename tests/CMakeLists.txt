@@ -63,3 +63,19 @@ target_include_directories(test_item_type_u32 PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_compile_definitions(test_item_type_u32 PRIVATE CB_ITEM_TYPE=uint32_t)
 target_link_libraries(test_item_type_u32 PRIVATE ${CB_GTEST_LIBS})
 add_test(NAME test_item_type_u32 COMMAND test_item_type_u32)
+
+# Verify struct layout matches between cb.c (no RTOS headers) and a caller that
+# includes FreeRTOS (configUSE_16_BIT_TICKS=1), CMSIS, ThreadX, embOS, or uC/OS headers.
+add_executable(test_rtos_abi test_rtos_abi.cpp test_rtos_abi_ref.c)
+target_link_libraries(test_rtos_abi PRIVATE cb ${CB_GTEST_LIBS})
+add_test(NAME test_rtos_abi COMMAND test_rtos_abi)
+
+# Verify compilation against modern Zephyr headers (<zephyr/sys/...>) outside a full Zephyr project.
+add_executable(test_zephyr_headers test_zephyr_headers.cpp test_zephyr_full_c.c ${CB_LIB_SOURCES})
+target_include_directories(test_zephyr_headers PRIVATE
+    ${CMAKE_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/mock_zephyr_include
+)
+target_compile_definitions(test_zephyr_headers PRIVATE __ZEPHYR__=1 CONFIG_ZEPHYR=1)
+target_link_libraries(test_zephyr_headers PRIVATE ${CB_GTEST_LIBS})
+add_test(NAME test_zephyr_headers COMMAND test_zephyr_headers)

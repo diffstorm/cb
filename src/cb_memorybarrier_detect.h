@@ -88,8 +88,9 @@
 			#define CB_MEMORY_BARRIER() __asm__ __volatile__("dmb ish" ::: "memory")
 		
 		/* ARM Cortex-M (All versions) */
-		#elif (defined(__ARM_ARCH_6M__) || defined(__ARM_ARCH_7M__) || \
-			   defined(__ARM_ARCH_7EM__) || defined(__ARM_ARCH_8M_MAIN__)) && \
+		#elif (defined(__ARM_ARCH_6M__) || defined(__ARM_ARCH_8M_BASE__) || \
+			   defined(__ARM_ARCH_7M__) || defined(__ARM_ARCH_7EM__) || \
+			   defined(__ARM_ARCH_8M_MAIN__) || defined(__ARM_ARCH_8_1M_MAIN__)) && \
 			  (defined(__GNUC__) || defined(__clang__))
 			#define CB_MEMORY_BARRIER() __asm__ __volatile__("dmb" ::: "memory")
 		
@@ -149,12 +150,16 @@
 		
 		/* embOS (SEGGER RTOS) */
 		#elif defined(USE_EMBOS) || defined(OS_EMBOS_H) || defined(OS_Global_H) || defined(OS_MAIN_H)
-			#include <RTOS.h>
+			#if !defined(OS_EMBOS_H)
+				#include <RTOS.h>
+			#endif
 			#define CB_MEMORY_BARRIER() OS_MemoryBarrier()
 		
 		/* Mbed OS */
 		#elif defined(MBED_TOOLCHAIN_H) || defined(MBED_OS_H)
-			#include <mbed_toolchain.h>
+			#if !defined(MBED_TOOLCHAIN_H)
+				#include <mbed_toolchain.h>
+			#endif
 			#define CB_MEMORY_BARRIER() MBED_BARRIER()
 		
 		/* QNX RTOS */
@@ -245,9 +250,25 @@
 				#define CB_MEMORY_BARRIER() vPortMemoryBarrier()
 			#endif
 
-		#elif defined(CONFIG_ZEPHYR)
-			#include <sys/atomic.h>
-			#define CB_MEMORY_BARRIER() atomic_thread_fence(memory_order_seq_cst)
+		#elif defined(CONFIG_ZEPHYR) || defined(__ZEPHYR__)
+			#if defined(__has_include) && __has_include(<zephyr/sys/barrier.h>) && !defined(_MSC_VER)
+				#include <zephyr/sys/barrier.h>
+				#define CB_MEMORY_BARRIER() barrier_dmem_fence_full()
+			#elif defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L) && !defined(__STDC_NO_ATOMICS__)
+				#include <stdatomic.h>
+				#define CB_MEMORY_BARRIER() atomic_thread_fence(memory_order_seq_cst)
+			#elif defined(__has_include) && __has_include(<zephyr/sys/atomic.h>) && \
+				  (defined(CONFIG_ATOMIC_OPERATIONS_BUILTIN) || \
+				   defined(CONFIG_ATOMIC_OPERATIONS_ARCH) || \
+				   defined(CONFIG_ATOMIC_OPERATIONS_C))
+				#include <zephyr/sys/atomic.h>
+				#define CB_MEMORY_BARRIER() ((void)0)
+			#elif defined(__has_include) && !__has_include(<zephyr/sys/atomic.h>) && __has_include(<sys/atomic.h>)
+				#include <sys/atomic.h>
+				#define CB_MEMORY_BARRIER() ((void)0)
+			#else
+				#define CB_MEMORY_BARRIER() ((void)0)
+			#endif
 
 		#elif defined(__VXWORKS__)
 			#include <vxAtomicLib.h>

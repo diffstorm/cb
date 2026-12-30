@@ -17,10 +17,12 @@
    3. Compiler-specific atomic implementations
    4. Size-based fallbacks
 
-   @note The selection must NOT depend on the language (C vs C++) or on C11 atomics
-         support, because C and C++ translation units must agree on the layout of
-         the cb struct. When C11 atomics are available, cb.h wraps this type in
-         _Atomic() and checks at compile time that the size/alignment are unchanged.
+   @note The selection must NOT depend on the language (C vs C++), on C11 atomics
+         support, or on header include guards (such as FREERTOS_H, TX_VERSION_ID,
+         OS_EMBOS_H, OS_CFG_H, or CMSIS __CORTEX_M). Only compiler-predefined or
+         build-wide macros may be tested here, so cb.c and every C/C++ translation
+         unit always agree on sizeof(cb). When C11 atomics are available, cb.h wraps
+         this type in _Atomic() and checks at compile time that size/alignment match.
 
    @date 2025-07-16
    @version 1.2
@@ -33,29 +35,22 @@
 
 /* ========================= RTOS-SPECIFIC TYPES ======================== */
 #if defined(CONFIG_ZEPHYR) || defined(__ZEPHYR__)
-    #include <sys/atomic.h>
-    #define CB_ATOMIC_INDEX_TYPE atomic_t
-
-#elif defined(FREERTOS_H) || defined(INC_FREERTOS_H)
-    #if (configUSE_16_BIT_TICKS == 1)
-        #define CB_ATOMIC_INDEX_TYPE uint16_t
+    #if defined(__has_include)
+        #if __has_include(<zephyr/sys/atomic_types.h>)
+            #include <zephyr/sys/atomic_types.h>
+        #elif __has_include(<zephyr/sys/atomic.h>)
+            #include <zephyr/sys/atomic.h>
+        #else
+            #include <sys/atomic.h>
+        #endif
     #else
-        #define CB_ATOMIC_INDEX_TYPE uint32_t
+        #include <zephyr/sys/atomic.h>
     #endif
+    #define CB_ATOMIC_INDEX_TYPE atomic_t
 
 #elif defined(__VXWORKS__)
     #include <vxAtomicLib.h>
     #define CB_ATOMIC_INDEX_TYPE vx_atomic_t
-
-#elif defined(TX_VERSION_ID) || defined(__THREADX__)
-    #define CB_ATOMIC_INDEX_TYPE ULONG
-
-#elif defined(OS_EMBOS_H) || defined(USE_EMBOS)  /* SEGGER embOS */
-    #include <RTOS.h>
-    #define CB_ATOMIC_INDEX_TYPE OS_INT
-
-#elif defined(OS_CFG_H)  /* uC/OS-II/III */
-    #define CB_ATOMIC_INDEX_TYPE OS_CPU_SR
 
 /* ================== ARCHITECTURE-SPECIFIC ATOMICS ==================== */
 #elif defined(__aarch64__) || defined(__ARM_ARCH_8A__)
@@ -63,8 +58,8 @@
     #define CB_ATOMIC_INDEX_TYPE uint32_t
 
 #elif defined(__ARM_ARCH_7M__) || defined(__ARM_ARCH_7EM__) || \
-      defined(__ARM_ARCH_8M_MAIN__)
-    /* Cortex-M3/M4/M7/M33: Atomic 32-bit */
+      defined(__ARM_ARCH_8M_MAIN__) || defined(__ARM_ARCH_8_1M_MAIN__)
+    /* Cortex-M3/M4/M7/M33/M55/M85: Atomic 32-bit */
     #define CB_ATOMIC_INDEX_TYPE uint32_t
 
 #elif defined(__ARM_ARCH_6M__) || defined(__ARM_ARCH_8M_BASE__)

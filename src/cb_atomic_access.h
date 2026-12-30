@@ -82,9 +82,24 @@
 
 /* ====================== RTOS-Specific Atomics ======================== */
 #elif defined(CONFIG_ZEPHYR) || defined(__ZEPHYR__)
-    #include <sys/atomic.h>
-    #define CB_ATOMIC_LOAD(ptr) atomic_get((atomic_t*)(ptr))
-    #define CB_ATOMIC_STORE(ptr, val) atomic_set((atomic_t*)(ptr), (val))
+    #if defined(__has_include)
+        #if __has_include(<zephyr/sys/atomic.h>) && \
+            (defined(CONFIG_ATOMIC_OPERATIONS_BUILTIN) || \
+             defined(CONFIG_ATOMIC_OPERATIONS_ARCH) || \
+             defined(CONFIG_ATOMIC_OPERATIONS_C))
+            #include <zephyr/sys/atomic.h>
+            #define CB_ATOMIC_LOAD(ptr) atomic_get((const atomic_t*)(ptr))
+            #define CB_ATOMIC_STORE(ptr, val) ((void)atomic_set((atomic_t*)(ptr), (atomic_val_t)(val)))
+        #elif !__has_include(<zephyr/sys/atomic.h>) && __has_include(<sys/atomic.h>)
+            #include <sys/atomic.h>
+            #define CB_ATOMIC_LOAD(ptr) atomic_get((const atomic_t*)(ptr))
+            #define CB_ATOMIC_STORE(ptr, val) ((void)atomic_set((atomic_t*)(ptr), (atomic_val_t)(val)))
+        #endif
+    #else
+        #include <zephyr/sys/atomic.h>
+        #define CB_ATOMIC_LOAD(ptr) atomic_get((const atomic_t*)(ptr))
+        #define CB_ATOMIC_STORE(ptr, val) ((void)atomic_set((atomic_t*)(ptr), (atomic_val_t)(val)))
+    #endif
 
 #elif defined(__VXWORKS__)
     #include <vxAtomicLib.h>
@@ -92,7 +107,9 @@
     #define CB_ATOMIC_STORE(ptr, val) vxAtomicSet((vx_atomic_t*)(ptr), (val))
 
 #elif defined(OS_EMBOS_H) || defined(USE_EMBOS)  /* SEGGER embOS */
-    #include <RTOS.h>
+    #if !defined(OS_EMBOS_H)
+        #include <RTOS.h>
+    #endif
     #define CB_ATOMIC_LOAD(ptr) OS_GetAtomic((OS_ATOMIC*)(ptr))
     #define CB_ATOMIC_STORE(ptr, val) OS_SetAtomic((OS_ATOMIC*)(ptr), (val))
 
